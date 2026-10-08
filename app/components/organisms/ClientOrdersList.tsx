@@ -22,6 +22,23 @@ export default function ClientOrdersList({
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [isCancelFromEmpty, setIsCancelFromEmpty] = useState(false);
 
+  // Handle ESC key to safely close edit modal
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (editingOrder) {
+          e.preventDefault();
+          e.stopPropagation();
+          setEditingOrder(null);
+        }
+      }
+    };
+    if (editingOrder) {
+      window.addEventListener('keydown', handleKeyDown);
+    }
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [editingOrder]);
+
   const handleStartEdit = (order: Order) => {
     setEditingOrder(order);
     setEditItems(JSON.parse(JSON.stringify(order.items))); // deep clone
@@ -187,7 +204,7 @@ export default function ClientOrdersList({
                             <p className="text-[10px] sm:text-xs text-slate-400 font-bold mt-0.5">
                               Qty: {item.quantity}
                               {item.brand && ` | Brand: ${item.brand}`}
-                              {item.design && ` | Design: ${item.design}`}
+                              {(item.designNo || item.design) && ` | Design: ${item.designNo || item.design}`}
                             </p>
                           </div>
                         </div>
@@ -276,7 +293,8 @@ export default function ClientOrdersList({
                           </p>
                           <p className="text-[10px] text-slate-400 font-bold">
                             {getPriceRange(item.price, item.priceRangePct !== undefined ? item.priceRangePct : priceRangePct, item.minPrice, item.maxPrice)} / {item.unit}
-                            {(item.code || item.design) && ` | Code: ${item.code || 'N/A'} | Design: ${item.design || 'N/A'}`}
+                            {item.code ? ` | Code: ${item.code}` : ''}
+                            {(item.designNo || item.design) ? ` | Design: ${item.designNo || item.design}` : ''}
                           </p>
                         </div>
                       </div>

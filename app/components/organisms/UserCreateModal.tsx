@@ -60,6 +60,19 @@ export default function UserCreateModal({
     await onSave(name, email, role, status, customDetails);
   };
 
+  // Handle ESC key to safely close modal
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
   return (
     <div 
       onClick={(e) => {

@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { Product, getPriceRange } from '../../lib/db';
 import { transformImageUrl } from '../../lib/image';
+import HoverZoomImage from '../ui/HoverZoomImage';
+import InteractiveImageZoomModal from '../ui/InteractiveImageZoomModal';
 
 interface ProductApprovalModalProps {
   isOpen: boolean;
@@ -51,6 +53,20 @@ export default function ProductApprovalModal({
   const [actionLoading, setActionLoading] = useState(false);
   const [showAuditTrail, setShowAuditTrail] = useState(false);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const [showZoomModal, setShowZoomModal] = useState(false);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen || !product) return null;
 
@@ -58,7 +74,7 @@ export default function ProductApprovalModal({
   // Is current user the creator or last modifier?
   const lastAuthorUid = product.lastModifiedBy?.uid || product.createdBy?.uid;
   const isLastAuthor = Boolean(lastAuthorUid && lastAuthorUid === currentUser.uid);
-  const canApprove = isSuperAdmin || !isLastAuthor;
+  const canApprove = !isLastAuthor;
 
   const imagesList = product.images && product.images.length > 0
     ? product.images
@@ -217,15 +233,22 @@ export default function ProductApprovalModal({
             
             {/* Image Preview (Cols 1-5) */}
             <div className="md:col-span-5 space-y-3">
-              <div className="aspect-square w-full rounded-2xl bg-slate-100 dark:bg-zinc-800 overflow-hidden border border-slate-200 dark:border-zinc-700 relative">
+              <div className="aspect-square w-full rounded-2xl bg-slate-100 dark:bg-zinc-800 overflow-hidden border border-slate-200 dark:border-zinc-700 relative group">
                 {activeImgUrl ? (
-                  <img src={activeImgUrl} alt={product.nameEn} className="w-full h-full object-cover" />
+                  <HoverZoomImage
+                    src={activeImgUrl}
+                    alt={product.nameEn}
+                    className="w-full h-full"
+                    onClick={() => setShowZoomModal(true)}
+                    hoverScale={2.2}
+                    badgeText="HD Zoom"
+                  />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center font-black text-slate-400">
                     No Image
                   </div>
                 )}
-                <div className="absolute top-2 left-2 px-2.5 py-0.5 bg-black/50 text-white rounded-lg text-[10px] font-black uppercase">
+                <div className="absolute top-2 left-2 px-2.5 py-0.5 bg-black/60 backdrop-blur-md text-white rounded-lg text-[10px] font-black uppercase pointer-events-none z-10">
                   {product.category}
                 </div>
               </div>
@@ -263,6 +286,13 @@ export default function ProductApprovalModal({
                       Brand: {product.brand}
                     </span>
                   )}
+                  <span className={`px-2 py-0.5 font-black text-xs rounded-lg border ${
+                    product.design?.trim()
+                      ? 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-zinc-700'
+                      : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800/60'
+                  }`}>
+                    Design: {product.design?.trim() ? product.design.trim() : '— (Blank)'}
+                  </span>
                 </div>
                 <h4 className="text-xl font-black text-slate-900 dark:text-white leading-tight">
                   {product.nameEn}
@@ -294,7 +324,13 @@ export default function ProductApprovalModal({
                     {product.variants.map((v, vIdx) => (
                       <div key={vIdx} className="p-2 bg-slate-50 dark:bg-zinc-800 rounded-xl border border-slate-200/60 dark:border-zinc-700 text-xs flex items-center justify-between">
                         <span className="font-extrabold text-slate-800 dark:text-slate-200 truncate">
-                          {v.designNo || v.name}
+                          {v.designNo?.trim() ? (
+                            `Design: ${v.designNo.trim()}`
+                          ) : (
+                            <span className="text-amber-600 dark:text-amber-400 font-bold">
+                              {v.name ? `${v.name} (Blank Design)` : 'Design: — (Blank)'}
+                            </span>
+                          )}
                         </span>
                         <span className={`text-[10px] font-black ${
                           v.location ? 'text-amber-600' : 'text-rose-500'
@@ -443,6 +479,16 @@ export default function ProductApprovalModal({
         </div>
 
       </div>
+
+      {/* Interactive HD Zoom Canvas Modal */}
+      {showZoomModal && Boolean(activeImgUrl) && (
+        <InteractiveImageZoomModal
+          imageUrl={activeImgUrl}
+          title={product.nameEn}
+          subtitle={`Approval Review • Code: ${product.code || product.id} • ${product.category}`}
+          onClose={() => setShowZoomModal(false)}
+        />
+      )}
     </div>
   );
 }

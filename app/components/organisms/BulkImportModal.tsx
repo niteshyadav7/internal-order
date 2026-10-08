@@ -20,7 +20,14 @@ import {
   Sparkles,
   Link,
   Unlink,
-  GripVertical
+  GripVertical,
+  Check,
+  CheckSquare,
+  Square,
+  LayoutGrid,
+  StretchHorizontal,
+  Zap,
+  Layers
 } from 'lucide-react';
 import { ProductImage, ProductVariant, getPriceRange } from '../../lib/db';
 import { compressImage } from '../../lib/image';
@@ -87,6 +94,11 @@ export default function BulkImportModal({
   const [photoFilterTab, setPhotoFilterTab] = useState<'unassigned' | 'all' | 'assigned'>('unassigned');
   const [photoSearchQuery, setPhotoSearchQuery] = useState('');
 
+  // Multi-Selection & Batch Number Mapping State
+  const [selectedPhotoIds, setSelectedPhotoIds] = useState<Set<string>>(new Set());
+  const [trayLayout, setTrayLayout] = useState<'grid' | 'row'>('grid');
+  const [batchTargetTempId, setBatchTargetTempId] = useState<string>('');
+
   // Uploading state
   const [isProcessingPhotos, setIsProcessingPhotos] = useState(false);
   const [photoUploadProgress, setPhotoUploadProgress] = useState<{ current: number; total: number }>({ current: 0, total: 0 });
@@ -111,6 +123,9 @@ export default function BulkImportModal({
       setSelectedProductIndex(0);
       setPhotoPool([]);
       setPhotoFilterTab('unassigned');
+      setSelectedPhotoIds(new Set());
+      setTrayLayout('grid');
+      setBatchTargetTempId('');
       setIsProcessingPhotos(false);
       setIsImporting(false);
       setErrorMessage(null);
@@ -121,8 +136,12 @@ export default function BulkImportModal({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         if (activeFullImage) {
           setActiveFullImage(null);
+        } else {
+          onClose();
         }
       }
     };
@@ -130,7 +149,7 @@ export default function BulkImportModal({
       window.addEventListener('keydown', handleKeyDown);
     }
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, activeFullImage]);
+  }, [isOpen, activeFullImage, onClose]);
 
   if (!isOpen) return null;
 
@@ -152,15 +171,15 @@ export default function BulkImportModal({
         }
 
         const items: StagedProductItem[] = rawRecords.map((rec, idx) => {
-          const rawCode = rec.code || rec.sku || `SKU-${100 + idx}`;
-          const rawDesign = rec.design || rec.designCode || `DES-${100 + idx}`;
-          const rawName = rec.nameEn || rec.name || `Product ${idx + 1}`;
+          const rawCode = String(rec.code || rec.sku || `SKU-${100 + idx}`).trim();
+          const rawDesign = String(rec.design || rec.designCode || '').trim();
+          const rawName = String(rec.nameEn || rec.name || `Product ${idx + 1}`).trim();
 
           // Find if product already exists in Firestore catalog
           const existingProd = existingProductsList.find(p => 
-            (p.code?.trim() && rawCode?.trim() && p.code.trim().toLowerCase() === rawCode.trim().toLowerCase()) ||
-            (p.design?.trim() && rawDesign?.trim() && p.design.trim().toLowerCase() === rawDesign.trim().toLowerCase()) ||
-            (p.nameEn?.trim() && rawName?.trim() && p.nameEn.trim().toLowerCase() === rawName.trim().toLowerCase())
+            (p.code?.trim() && rawCode && p.code.trim().toLowerCase() === rawCode.toLowerCase()) ||
+            (p.design?.trim() && rawDesign && p.design.trim().toLowerCase() === rawDesign.toLowerCase()) ||
+            (p.nameEn?.trim() && rawName && p.nameEn.trim().toLowerCase() === rawName.toLowerCase())
           );
 
           const nameEn = rec.nameEn || rec.name || existingProd?.nameEn || `Product ${idx + 1}`;
@@ -169,8 +188,9 @@ export default function BulkImportModal({
           const price = !isNaN(priceVal) ? priceVal : (existingProd?.price ?? 0);
           const unit = rec.unit || existingProd?.unit || 'Pcs';
           const category = rec.category || existingProd?.category || (categoriesList[0] || 'Electronics');
-          const code = rec.code || rec.sku || existingProd?.code || `SKU-${100 + idx}`;
-          const design = rec.design || rec.designCode || existingProd?.design || `DES-${100 + idx}`;
+          const code = String(rec.code || rec.sku || existingProd?.code || `SKU-${100 + idx}`).trim();
+          // Keep design strictly blank if not provided in sheet or existing record
+          const design = String(rec.design || rec.designCode || existingProd?.design || '').trim();
           const location = rec.location || rec.locationNo || rec.locationCode || rec.rack || existingProd?.location || '';
           const brand = rec.brand || rec.brandName || rec.brand_name || existingProd?.brand || '';
           const descEn = rec.descEn || rec.description || existingProd?.descEn || '';
@@ -207,26 +227,30 @@ export default function BulkImportModal({
             const vList = String(rec.variants).split(';').map(v => v.trim()).filter(Boolean);
             variants = vList.map((v, vIdx) => {
               const parts = v.split(':');
-              const varName = parts[0]?.trim() || `Model ${vIdx + 1}`;
+              const varName = parts[0]?.trim() || (design ? `${design}-${vIdx + 1}` : `Model ${vIdx + 1}`);
               const varImgIdx = parts[1] ? parseInt(parts[1].trim()) || 0 : (vIdx < images.length ? vIdx : 0);
               const varLoc = parts[2] ? parts[2].trim() : (location || '');
+              const varDesignNo = parts[0]?.trim() && !parts[0].trim().toLowerCase().startsWith('model ') 
+                ? parts[0].trim() 
+                : (design ? `${design}-${vIdx + 1}` : '');
               return {
                 id: `v_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
                 name: varName,
                 location: varLoc,
-                designNo: varName,
+                designNo: varDesignNo,
                 inStock: true,
                 imageIndex: varImgIdx
               };
             });
           } else if (existingProd?.variants && Array.isArray(existingProd.variants) && existingProd.variants.length > 0) {
             variants = existingProd.variants.map((v: any, vIdx: number) => {
-              const dName = v.designNo || v.name || (design ? `${design}-${vIdx + 1}` : `Model ${vIdx + 1}`);
+              const dName = v.name || (design ? `${design}-${vIdx + 1}` : `Model ${vIdx + 1}`);
+              const dDesignNo = v.designNo !== undefined ? v.designNo : (design ? `${design}-${vIdx + 1}` : '');
               return {
                 id: v.id || `v_existing_${vIdx}_${Date.now()}`,
                 name: dName,
                 location: v.location || location || '',
-                designNo: dName,
+                designNo: dDesignNo,
                 inStock: v.inStock !== false,
                 imageIndex: typeof v.imageIndex === 'number' ? v.imageIndex : vIdx
               };
@@ -234,11 +258,12 @@ export default function BulkImportModal({
             // If images were appended from CSV and exceed existing variants, create variants for the new ones
             for (let i = variants.length; i < images.length; i++) {
               const dName = design ? `${design}-${i + 1}` : `Model ${i + 1}`;
+              const dDesignNo = design ? `${design}-${i + 1}` : '';
               variants.push({
                 id: `v_auto_${i}_${Date.now()}`,
                 name: dName,
                 location: location || '',
-                designNo: dName,
+                designNo: dDesignNo,
                 inStock: true,
                 imageIndex: i
               });
@@ -247,11 +272,12 @@ export default function BulkImportModal({
             // Auto build variants from images
             variants = images.map((_, i) => {
               const dName = design ? `${design}-${i + 1}` : `Model ${i + 1}`;
+              const dDesignNo = design ? `${design}-${i + 1}` : '';
               return {
                 id: `v_auto_${i}_${Date.now()}`,
                 name: dName,
                 location: location || '',
-                designNo: dName,
+                designNo: dDesignNo,
                 inStock: true,
                 imageIndex: i
               };
@@ -357,7 +383,8 @@ export default function BulkImportModal({
             // Append if URL not already present
             if (!matchedProd.images.some(img => img.url === photo.url)) {
               const nextIdx = matchedProd.images.length;
-              const dName = matchedProd.design ? `${matchedProd.design}-${nextIdx + 1}` : `Model ${nextIdx + 1}`;
+              const dName = matchedProd.design?.trim() ? `${matchedProd.design.trim()}-${nextIdx + 1}` : `Model ${nextIdx + 1}`;
+              const dDesignNo = matchedProd.design?.trim() ? `${matchedProd.design.trim()}-${nextIdx + 1}` : '';
               matchedProd.images.push({
                 url: photo.url,
                 label: `Image ${nextIdx + 1}`
@@ -366,7 +393,7 @@ export default function BulkImportModal({
                 id: `v_auto_${nextIdx}_${Date.now()}`,
                 name: dName,
                 location: matchedProd.location || '',
-                designNo: dName,
+                designNo: dDesignNo,
                 inStock: true,
                 imageIndex: nextIdx
               });
@@ -407,7 +434,8 @@ export default function BulkImportModal({
 
       const item = { ...updated[targetIdx] };
       const imgIdx = item.images.length;
-      const dName = item.design ? `${item.design}-${imgIdx + 1}` : `Model ${imgIdx + 1}`;
+      const dName = item.design?.trim() ? `${item.design.trim()}-${imgIdx + 1}` : `Model ${imgIdx + 1}`;
+      const dDesignNo = item.design?.trim() ? `${item.design.trim()}-${imgIdx + 1}` : '';
 
       // Add image if not already present
       if (!item.images.some(img => img.url === photo.url)) {
@@ -418,7 +446,7 @@ export default function BulkImportModal({
             id: `v_auto_${imgIdx}_${Date.now()}`,
             name: dName,
             location: item.location || '',
-            designNo: dName,
+            designNo: dDesignNo,
             inStock: true,
             imageIndex: imgIdx
           }
@@ -492,6 +520,165 @@ export default function BulkImportModal({
     });
   };
 
+  // Toggle selection for a single photo card
+  const togglePhotoSelection = (photoId: string) => {
+    setSelectedPhotoIds(prev => {
+      const next = new Set(prev);
+      if (next.has(photoId)) {
+        next.delete(photoId);
+      } else {
+        next.add(photoId);
+      }
+      return next;
+    });
+  };
+
+  // Quick Pick: Select first N unassigned photos (e.g. 4 or 5)
+  const selectQuickBatch = (count: number) => {
+    const unassigned = filteredPhotosPool.filter(p => p.assignedProductTempId === null);
+    const toPick = unassigned.slice(0, count).map(p => p.id);
+    setSelectedPhotoIds(new Set(toPick));
+  };
+
+  // Select all unassigned photos in the pool
+  const selectAllUnassigned = () => {
+    const unassigned = photoPool.filter(p => p.assignedProductTempId === null).map(p => p.id);
+    setSelectedPhotoIds(new Set(unassigned));
+  };
+
+  // Clear photo selection
+  const clearPhotoSelection = () => {
+    setSelectedPhotoIds(new Set());
+  };
+
+  // BATCH NUMBER-WISE MAPPING: Assign multiple selected photos to a target staged product
+  const assignBatchPhotosToProduct = (photoIds: string[], targetProductTempId: string) => {
+    if (photoIds.length === 0 || !targetProductTempId) return;
+
+    const photosToAssign = photoPool.filter(p => photoIds.includes(p.id));
+    if (photosToAssign.length === 0) return;
+
+    // 1. Update photo pool
+    setPhotoPool(prev => prev.map(p => 
+      photoIds.includes(p.id) ? { ...p, assignedProductTempId: targetProductTempId } : p
+    ));
+
+    // 2. Update staged products
+    setStagedProducts(prev => {
+      let updated = [...prev];
+
+      // If any of these photos were previously assigned to other products, remove them
+      photosToAssign.forEach(photo => {
+        if (photo.assignedProductTempId && photo.assignedProductTempId !== targetProductTempId) {
+          const oldIdx = updated.findIndex(p => p.tempId === photo.assignedProductTempId);
+          if (oldIdx !== -1) {
+            const oldItem = { ...updated[oldIdx] };
+            oldItem.images = oldItem.images.filter(img => img.url !== photo.url).map((img, i) => ({ ...img, label: `Image ${i + 1}` }));
+            oldItem.variants = oldItem.images.map((_, i) => ({
+              id: oldItem.variants[i]?.id || `v_auto_${i}_${Date.now()}`,
+              name: oldItem.variants[i]?.name || (oldItem.design ? `${oldItem.design}-${i + 1}` : `Model ${i + 1}`),
+              imageIndex: i
+            }));
+            updated[oldIdx] = oldItem;
+          }
+        }
+      });
+
+      // Now add all selected photos to target product
+      const targetIdx = updated.findIndex(p => p.tempId === targetProductTempId);
+      if (targetIdx !== -1) {
+        const item = { ...updated[targetIdx] };
+        const currentImages = [...item.images];
+        const currentVariants = [...item.variants];
+
+        photosToAssign.forEach(photo => {
+          if (!currentImages.some(img => img.url === photo.url)) {
+            const imgIdx = currentImages.length;
+            const dName = item.design?.trim() ? `${item.design.trim()}-${imgIdx + 1}` : `Model ${imgIdx + 1}`;
+            const dDesignNo = item.design?.trim() ? `${item.design.trim()}-${imgIdx + 1}` : '';
+            currentImages.push({ url: photo.url, label: `Image ${imgIdx + 1}` });
+            currentVariants.push({
+              id: `v_auto_${imgIdx}_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
+              name: dName,
+              location: item.location || '',
+              designNo: dDesignNo,
+              inStock: true,
+              imageIndex: imgIdx
+            });
+          }
+        });
+
+        item.images = currentImages;
+        item.variants = currentVariants;
+        updated[targetIdx] = item;
+      }
+
+      return updated;
+    });
+
+    // 3. Clear photo selection
+    setSelectedPhotoIds(new Set());
+
+    // 4. Auto-advance active product to next product that still needs photos (images.length === 0)
+    const currentIdx = stagedProducts.findIndex(p => p.tempId === targetProductTempId);
+    const nextEmptyIdx = stagedProducts.findIndex((p, idx) => idx > currentIdx && p.images.length === 0);
+    if (nextEmptyIdx !== -1) {
+      setSelectedProductIndex(nextEmptyIdx);
+    } else {
+      const anyEmptyIdx = stagedProducts.findIndex(p => p.images.length === 0 && p.tempId !== targetProductTempId);
+      if (anyEmptyIdx !== -1) {
+        setSelectedProductIndex(anyEmptyIdx);
+      }
+    }
+  };
+
+  // Batch unassign selected photos
+  const unassignBatchPhotos = (photoIds: string[]) => {
+    if (photoIds.length === 0) return;
+    photoIds.forEach(id => unassignPhotoFromProduct(id));
+    setSelectedPhotoIds(new Set());
+  };
+
+  // 1-Click Auto Match All Photos by SKU / Code in filename
+  const handleAutoMatchAllPhotos = () => {
+    setStagedProducts(prevStaged => {
+      const updatedProducts = [...prevStaged];
+
+      photoPool.forEach(photo => {
+        if (photo.assignedProductTempId) return;
+
+        const lowerName = photo.fileName.toLowerCase();
+        const matchedProd = updatedProducts.find(p => 
+          (p.code?.trim() && lowerName.includes(p.code.toLowerCase().trim())) ||
+          (p.design?.trim() && lowerName.includes(p.design.toLowerCase().trim()))
+        );
+
+        if (matchedProd) {
+          photo.assignedProductTempId = matchedProd.tempId;
+          if (!matchedProd.images.some(img => img.url === photo.url)) {
+            const nextIdx = matchedProd.images.length;
+            const dName = matchedProd.design?.trim() ? `${matchedProd.design.trim()}-${nextIdx + 1}` : `Model ${nextIdx + 1}`;
+            const dDesignNo = matchedProd.design?.trim() ? `${matchedProd.design.trim()}-${nextIdx + 1}` : '';
+            matchedProd.images.push({ url: photo.url, label: `Image ${nextIdx + 1}` });
+            matchedProd.variants.push({
+              id: `v_auto_${nextIdx}_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
+              name: dName,
+              location: matchedProd.location || '',
+              designNo: dDesignNo,
+              inStock: true,
+              imageIndex: nextIdx
+            });
+          }
+        }
+      });
+
+      return updatedProducts;
+    });
+
+    setPhotoPool(prev => [...prev]);
+    setSelectedPhotoIds(new Set());
+  };
+
   // Delete a photo completely from pool and products
   const deletePhotoFromPool = (photoId: string) => {
     const photo = photoPool.find(p => p.id === photoId);
@@ -501,6 +688,11 @@ export default function BulkImportModal({
       unassignPhotoFromProduct(photoId);
     }
     setPhotoPool(prev => prev.filter(p => p.id !== photoId));
+    setSelectedPhotoIds(prev => {
+      const next = new Set(prev);
+      next.delete(photoId);
+      return next;
+    });
   };
 
   // Drag & Drop Handlers
@@ -565,7 +757,8 @@ export default function BulkImportModal({
           const updated = [...prev];
           const item = { ...updated[productIndex] };
           const imgIdx = item.images.length;
-          const dName = item.design ? `${item.design}-${imgIdx + 1}` : `Model ${imgIdx + 1}`;
+          const dName = item.design?.trim() ? `${item.design.trim()}-${imgIdx + 1}` : `Model ${imgIdx + 1}`;
+          const dDesignNo = item.design?.trim() ? `${item.design.trim()}-${imgIdx + 1}` : '';
           
           item.images = [...item.images, { url: storageUrl, label: `Image ${imgIdx + 1}` }];
           item.variants = [
@@ -574,7 +767,7 @@ export default function BulkImportModal({
               id: `v_auto_${imgIdx}_${Date.now()}`,
               name: dName,
               location: item.location || '',
-              designNo: dName,
+              designNo: dDesignNo,
               inStock: true,
               imageIndex: imgIdx
             }
@@ -613,12 +806,13 @@ export default function BulkImportModal({
         item.images = reordered.map((img, i) => ({ ...img, label: `Image ${i + 1}` }));
         item.variants = reordered.map((_, i) => {
           const prevV = reorderedVariants[i];
-          const dName = prevV?.designNo || prevV?.name || (item.design ? `${item.design}-${i + 1}` : `Model ${i + 1}`);
+          const dName = prevV?.name || (item.design?.trim() ? `${item.design.trim()}-${i + 1}` : `Model ${i + 1}`);
+          const dDesignNo = prevV?.designNo !== undefined ? prevV.designNo : (item.design?.trim() ? `${item.design.trim()}-${i + 1}` : '');
           return {
             id: prevV?.id || `v_auto_${i}_${Date.now()}`,
             name: dName,
             location: prevV?.location || item.location || '',
-            designNo: dName,
+            designNo: dDesignNo,
             inStock: prevV?.inStock !== false,
             imageIndex: i
           };
@@ -1052,120 +1246,352 @@ export default function BulkImportModal({
           {/* RIGHT CENTER WORKSPACE: PHOTO POOL TRAY & ACTIVE PRODUCT CANVAS */}
           <div className="flex-1 overflow-y-auto p-6 space-y-6 flex flex-col justify-between">
 
-            {/* TOP PHOTO POOL TRAY (DRAGGABLE PHOTOS & 1-CLICK LINK) */}
+            {/* TOP PHOTO POOL TRAY (MULTI-SELECT BATCH MAPPING & DRAGGABLE PHOTOS) */}
             <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl p-5 shadow-sm space-y-4">
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+              
+              {/* TRAY HEADER & FILTER CONTROLS */}
+              <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
                 <div className="flex items-center gap-3">
-                  <div className="p-2 bg-[#5d51e8]/10 text-[#5d51e8] rounded-xl">
+                  <div className="p-2.5 bg-[#5d51e8]/10 text-[#5d51e8] rounded-2xl">
                     <Images className="w-5 h-5" />
                   </div>
                   <div>
-                    <h4 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                      Uploaded Photos Tray ({photoPool.length})
+                    <h4 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                      <span>Uploaded Photos Tray ({photoPool.length})</span>
                       <span className="text-[9px] uppercase font-black px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                         {unassignedPhotoCount} Unassigned
                       </span>
+                      {selectedPhotoIds.size > 0 && (
+                        <span className="text-[9px] uppercase font-black px-2.5 py-0.5 rounded-full bg-[#5d51e8] text-white shadow-xs animate-in zoom-in-95 duration-200">
+                          {selectedPhotoIds.size} Selected
+                        </span>
+                      )}
                     </h4>
-                    <p className="text-[10px] text-slate-400 font-bold">
-                      Drag photo onto any product on left, or click "+ Link" to assign to current active product.
+                    <p className="text-[11px] text-slate-400 font-semibold mt-0.5">
+                      Select 4–5 photos using checkboxes to batch map to any Product Code / Design in 1-click, or drag & drop.
                     </p>
                   </div>
                 </div>
 
-                {/* FILTER TABS */}
-                <div className="flex items-center gap-1 bg-slate-100 dark:bg-zinc-850 p-1 rounded-xl border border-slate-200/60 dark:border-zinc-800">
-                  {[
-                    { key: 'unassigned', label: `Unassigned (${unassignedPhotoCount})` },
-                    { key: 'all', label: `All (${photoPool.length})` },
-                    { key: 'assigned', label: `Linked (${assignedPhotoCount})` }
-                  ].map(tab => (
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Auto Match Button */}
+                  {unassignedPhotoCount > 0 && (
                     <button
-                      key={tab.key}
-                      onClick={() => setPhotoFilterTab(tab.key as any)}
-                      className={`px-2.5 py-1 text-[10px] font-black rounded-lg transition-all cursor-pointer ${
-                        photoFilterTab === tab.key
-                          ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-white shadow-sm'
+                      type="button"
+                      onClick={handleAutoMatchAllPhotos}
+                      className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-950/70 text-[#5d51e8] dark:text-indigo-300 font-black text-xs rounded-xl border border-indigo-200/60 dark:border-indigo-900/60 transition-all cursor-pointer flex items-center gap-1.5 shadow-xs"
+                      title="Auto match photos by product SKU/design code in filename"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#5d51e8]" />
+                      <span>Auto Match Codes</span>
+                    </button>
+                  )}
+
+                  {/* Layout View Toggle */}
+                  <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-zinc-850 p-1 rounded-xl border border-slate-200/60 dark:border-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => setTrayLayout('grid')}
+                      className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                        trayLayout === 'grid'
+                          ? 'bg-white dark:bg-zinc-900 text-[#5d51e8] shadow-xs'
                           : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
                       }`}
+                      title="Grid View (Wrap photos)"
                     >
-                      {tab.label}
+                      <LayoutGrid className="w-3.5 h-3.5" />
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => setTrayLayout('row')}
+                      className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                        trayLayout === 'row'
+                          ? 'bg-white dark:bg-zinc-900 text-[#5d51e8] shadow-xs'
+                          : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
+                      }`}
+                      title="Horizontal Scroll View"
+                    >
+                      <StretchHorizontal className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Filter Tabs */}
+                  <div className="flex items-center gap-1 bg-slate-100 dark:bg-zinc-850 p-1 rounded-xl border border-slate-200/60 dark:border-zinc-800">
+                    {[
+                      { key: 'unassigned', label: `Unassigned (${unassignedPhotoCount})` },
+                      { key: 'all', label: `All (${photoPool.length})` },
+                      { key: 'assigned', label: `Linked (${assignedPhotoCount})` }
+                    ].map(tab => (
+                      <button
+                        key={tab.key}
+                        onClick={() => setPhotoFilterTab(tab.key as any)}
+                        className={`px-2.5 py-1 text-[10px] font-black rounded-lg transition-all cursor-pointer ${
+                          photoFilterTab === tab.key
+                            ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-white shadow-xs'
+                            : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              {/* HORIZONTAL / GRID DRAGGABLE PHOTO CARDS */}
+              {/* QUICK PICK TOOLBAR (MANAGER SHORTCUT: 4-5 PHOTOS AT ONCE) */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 pb-1 border-t border-slate-100 dark:border-zinc-800/80">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[10px] font-black uppercase text-slate-400 flex items-center gap-1">
+                    <Layers className="w-3 h-3 text-[#5d51e8]" />
+                    Quick Pick:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => selectQuickBatch(4)}
+                    className="px-2.5 py-1 text-xs font-black rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-[#5d51e8] dark:text-indigo-300 border border-indigo-200/50 transition-all cursor-pointer active:scale-95"
+                    title="Select first 4 unassigned photos"
+                  >
+                    + Pick 4 Photos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectQuickBatch(5)}
+                    className="px-2.5 py-1 text-xs font-black rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-[#5d51e8] dark:text-indigo-300 border border-indigo-200/50 transition-all cursor-pointer active:scale-95"
+                    title="Select first 5 unassigned photos"
+                  >
+                    + Pick 5 Photos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={selectAllUnassigned}
+                    className="px-2.5 py-1 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-750 text-slate-700 dark:text-slate-200 transition-all cursor-pointer"
+                  >
+                    Select All Unassigned
+                  </button>
+                  {selectedPhotoIds.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearPhotoSelection}
+                      className="px-2.5 py-1 text-xs font-bold text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-xl transition-all cursor-pointer"
+                    >
+                      Clear Selection
+                    </button>
+                  )}
+                </div>
+
+                <div className="text-[11px] font-bold text-slate-400">
+                  {selectedPhotoIds.size > 0 ? (
+                    <span className="text-[#5d51e8] font-black">
+                      {selectedPhotoIds.size} of {filteredPhotosPool.length} photos selected
+                    </span>
+                  ) : (
+                    <span>Tip: Click any photo or checkbox to select</span>
+                  )}
+                </div>
+              </div>
+
+              {/* FLOATING BATCH ACTION BAR (ACTIVATED WHEN 1+ PHOTOS SELECTED) */}
+              {selectedPhotoIds.size > 0 && (
+                <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-4 shadow-xl border border-indigo-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 animate-in fade-in slide-in-from-top-3 duration-200">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-[#5d51e8] text-white flex items-center justify-center font-black text-sm shadow-md shadow-indigo-500/30 flex-shrink-0">
+                      {selectedPhotoIds.size}
+                    </div>
+                    <div>
+                      <h5 className="font-extrabold text-sm text-white flex items-center gap-2">
+                        <span>{selectedPhotoIds.size} Photos Selected for Batch Mapping</span>
+                        <span className="text-[9px] uppercase font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                          Ready to Map
+                        </span>
+                      </h5>
+                      <p className="text-[11px] text-slate-300 font-medium">
+                        Assign all {selectedPhotoIds.size} photos at once to your target product code/design.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 flex-wrap w-full md:w-auto justify-end">
+                    {/* Primary 1-Click Action: Map to Active Product */}
+                    {currentProduct && (
+                      <button
+                        type="button"
+                        onClick={() => assignBatchPhotosToProduct(Array.from(selectedPhotoIds), currentProduct.tempId)}
+                        className="px-4 py-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white font-black text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                      >
+                        <Zap className="w-3.5 h-3.5" />
+                        <span>Map to Active ({currentProduct.code || currentProduct.nameEn})</span>
+                      </button>
+                    )}
+
+                    {/* Secondary Action: Map to Any Other Product Code via Dropdown */}
+                    <div className="flex items-center bg-white/10 dark:bg-black/30 border border-white/20 rounded-xl p-1 gap-1">
+                      <select
+                        value={batchTargetTempId || currentProduct?.tempId || ''}
+                        onChange={(e) => setBatchTargetTempId(e.target.value)}
+                        className="bg-transparent text-white text-xs font-bold px-2 py-1 outline-none cursor-pointer max-w-[180px] truncate [&>option]:text-slate-900 [&>option]:bg-white"
+                      >
+                        {stagedProducts.map(p => (
+                          <option key={p.tempId} value={p.tempId}>
+                            {p.code ? `${p.code} • ${p.nameEn}` : p.nameEn} ({p.images.length} photos)
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = batchTargetTempId || currentProduct?.tempId;
+                          if (target) assignBatchPhotosToProduct(Array.from(selectedPhotoIds), target);
+                        }}
+                        className="px-3 py-1 bg-white hover:bg-slate-100 text-[#5d51e8] font-black text-xs rounded-lg transition-all cursor-pointer shadow-xs whitespace-nowrap active:scale-95"
+                      >
+                        Map to Code
+                      </button>
+                    </div>
+
+                    {/* Unlink Selected (if any are assigned) */}
+                    {Array.from(selectedPhotoIds).some(id => photoPool.find(p => p.id === id)?.assignedProductTempId) && (
+                      <button
+                        type="button"
+                        onClick={() => unassignBatchPhotos(Array.from(selectedPhotoIds))}
+                        className="px-3 py-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 font-black text-xs rounded-xl transition-all cursor-pointer"
+                        title="Unlink selected photos back to unassigned tray"
+                      >
+                        Unlink Selected
+                      </button>
+                    )}
+
+                    {/* Cancel selection */}
+                    <button
+                      type="button"
+                      onClick={clearPhotoSelection}
+                      className="px-3 py-2 text-xs text-white/70 hover:text-white font-bold hover:underline cursor-pointer"
+                    >
+                      Deselect
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* PHOTO CARDS CONTAINER (GRID OR ROW VIEW) */}
               {filteredPhotosPool.length === 0 ? (
-                <div className="p-4 border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl text-center text-xs font-bold text-slate-400">
+                <div className="p-8 border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl text-center text-xs font-bold text-slate-400">
                   No photos found in this filter tab.
                 </div>
               ) : (
-                <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-thin">
+                <div
+                  className={
+                    trayLayout === 'grid'
+                      ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 max-h-96 overflow-y-auto p-1 scrollbar-thin"
+                      : "flex gap-3 overflow-x-auto pb-2 scrollbar-thin"
+                  }
+                >
                   {filteredPhotosPool.map((photo) => {
                     const assignedProd = stagedProducts.find(p => p.tempId === photo.assignedProductTempId);
+                    const isSelected = selectedPhotoIds.has(photo.id);
 
                     return (
                       <div
                         key={photo.id}
                         draggable
                         onDragStart={(e) => handleDragStart(e, photo.id)}
-                        className={`relative flex-shrink-0 w-36 bg-slate-50 dark:bg-zinc-950 border rounded-2xl p-2 space-y-2 shadow-sm transition-all cursor-grab active:cursor-grabbing hover:shadow-md ${
-                          photo.assignedProductTempId
-                            ? 'border-emerald-300 dark:border-emerald-900/60'
-                            : 'border-amber-300 dark:border-amber-900/60'
+                        onClick={() => togglePhotoSelection(photo.id)}
+                        className={`relative flex-shrink-0 ${trayLayout === 'row' ? 'w-38' : 'w-full'} rounded-2xl p-2 space-y-2 shadow-xs transition-all cursor-pointer select-none ${
+                          isSelected
+                            ? 'ring-2 ring-[#5d51e8] border-2 border-[#5d51e8] bg-indigo-50/70 dark:bg-indigo-950/40 shadow-md scale-[1.02]'
+                            : photo.assignedProductTempId
+                            ? 'border border-emerald-300 dark:border-emerald-900/60 bg-white dark:bg-zinc-950 hover:shadow-md hover:border-emerald-400'
+                            : 'border border-amber-300 dark:border-amber-900/60 bg-white dark:bg-zinc-950 hover:shadow-md hover:border-amber-400'
                         }`}
                       >
-                        <div
-                          onClick={() => setActiveFullImage(photo.url)}
-                          className="relative aspect-square rounded-xl overflow-hidden bg-slate-100 dark:bg-zinc-900 border border-slate-200/60 dark:border-zinc-800 group cursor-pointer"
-                        >
-                          <img src={photo.url} alt="" className="w-full h-full object-cover" />
-                          <div className="absolute top-1 left-1 p-1 bg-black/60 text-white rounded-md text-[8px] font-black flex items-center gap-1">
-                            <GripVertical className="w-2.5 h-2.5" />
-                            Drag
+                        {/* IMAGE THUMBNAIL WITH SELECTION OVERLAY & ACTIONS */}
+                        <div className="relative aspect-square rounded-xl overflow-hidden bg-slate-100 dark:bg-zinc-900 border border-slate-200/60 dark:border-zinc-800 group">
+                          <img src={photo.url} alt="" className="w-full h-full object-cover pointer-events-none" />
+                          
+                          {/* SELECTION CHECKBOX IN TOP-LEFT */}
+                          <div
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              togglePhotoSelection(photo.id);
+                            }}
+                            className={`absolute top-1.5 left-1.5 w-6 h-6 rounded-lg flex items-center justify-center transition-all cursor-pointer shadow-sm ${
+                              isSelected
+                                ? 'bg-[#5d51e8] text-white ring-2 ring-white/50'
+                                : 'bg-black/50 hover:bg-black/70 text-white/70 hover:text-white border border-white/20'
+                            }`}
+                            title={isSelected ? "Deselect Photo" : "Select Photo"}
+                          >
+                            {isSelected ? (
+                              <Check className="w-3.5 h-3.5 stroke-[3]" />
+                            ) : (
+                              <div className="w-2.5 h-2.5 rounded-xs border border-white/60" />
+                            )}
                           </div>
+
+                          {/* DRAG HANDLE BADGE IN TOP-RIGHT */}
+                          <div className="absolute top-1.5 right-1.5 p-1 bg-black/60 text-white/90 rounded-md text-[8px] font-black flex items-center gap-0.5 opacity-80 group-hover:opacity-100 pointer-events-none">
+                            <GripVertical className="w-2.5 h-2.5" />
+                            <span>Drag</span>
+                          </div>
+
+                          {/* PREVIEW FULL IMAGE BUTTON IN BOTTOM-RIGHT */}
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               setActiveFullImage(photo.url);
                             }}
-                            className="absolute bottom-1 right-1 p-1.5 bg-black/70 hover:bg-[#5d51e8] text-white rounded-lg opacity-0 group-hover:opacity-100 transition-all cursor-pointer shadow-md"
+                            className="absolute bottom-1.5 right-1.5 p-1.5 bg-black/70 hover:bg-[#5d51e8] text-white rounded-lg opacity-0 group-hover:opacity-100 transition-all cursor-pointer shadow-md"
                             title="Preview Large Image"
                           >
                             <Maximize2 className="w-3 h-3" />
                           </button>
                         </div>
 
+                        {/* FILENAME & ASSIGNMENT STATUS */}
                         <div className="space-y-1 text-left">
-                          <p className="text-[9px] font-bold text-slate-700 dark:text-slate-300 truncate" title={photo.fileName}>
+                          <p className="text-[10px] font-bold text-slate-700 dark:text-slate-300 truncate" title={photo.fileName}>
                             {photo.fileName}
                           </p>
 
                           {assignedProd ? (
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="text-[8px] font-black text-emerald-600 dark:text-emerald-400 truncate">
-                                ✓ {assignedProd.code}
+                            <div className="flex items-center justify-between gap-1 pt-0.5">
+                              <span className="text-[8px] font-black text-emerald-600 dark:text-emerald-400 truncate flex items-center gap-0.5">
+                                <CheckCircle2 className="w-2.5 h-2.5" />
+                                <span>{assignedProd.code || assignedProd.nameEn}</span>
                               </span>
                               <button
                                 type="button"
-                                onClick={() => unassignPhotoFromProduct(photo.id)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  unassignPhotoFromProduct(photo.id);
+                                }}
                                 className="text-[8px] text-rose-500 font-bold hover:underline cursor-pointer"
                               >
                                 Unlink
                               </button>
                             </div>
                           ) : (
-                            currentProduct && (
-                              <button
-                                type="button"
-                                onClick={() => assignPhotoToProduct(photo.id, currentProduct.tempId)}
-                                className="w-full py-1 bg-[#5d51e8] hover:bg-[#4b3fd3] text-white text-[9px] font-black rounded-lg cursor-pointer transition-all flex items-center justify-center gap-1"
-                              >
-                                <Plus className="w-2.5 h-2.5" />
-                                <span>Link to Active</span>
-                              </button>
-                            )
+                            <div className="pt-0.5">
+                              {isSelected ? (
+                                <div className="w-full py-1 bg-indigo-500/10 text-[#5d51e8] dark:text-indigo-300 text-[9px] font-black rounded-lg text-center border border-indigo-500/20">
+                                  ✓ Selected
+                                </div>
+                              ) : (
+                                currentProduct && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      assignPhotoToProduct(photo.id, currentProduct.tempId);
+                                    }}
+                                    className="w-full py-1 bg-slate-100 hover:bg-[#5d51e8] text-slate-700 hover:text-white dark:bg-zinc-850 dark:hover:bg-[#5d51e8] dark:text-slate-200 text-[9px] font-black rounded-lg cursor-pointer transition-all flex items-center justify-center gap-1"
+                                  >
+                                    <Plus className="w-2.5 h-2.5" />
+                                    <span>Link to Active</span>
+                                  </button>
+                                )
+                              )}
+                            </div>
                           )}
                         </div>
                       </div>
@@ -1428,10 +1854,11 @@ export default function BulkImportModal({
                                       const item = { ...updated[selectedProductIndex] };
                                       const vList = [...item.variants];
                                       const prevVar = vList[imgIdx];
-                                      const curDesignNo = prevVar?.designNo || prevVar?.name || (item.design ? `${item.design}-${imgIdx + 1}` : `Model ${imgIdx + 1}`);
+                                      const curDesignNo = prevVar?.designNo ?? '';
+                                      const curName = prevVar?.name || (item.design?.trim() ? `${item.design.trim()}-${imgIdx + 1}` : `Model ${imgIdx + 1}`);
                                       vList[imgIdx] = {
                                         id: prevVar?.id || `v_${Date.now()}_${imgIdx}`,
-                                        name: curDesignNo,
+                                        name: curName,
                                         location: locVal,
                                         designNo: curDesignNo,
                                         inStock: prevVar?.inStock !== false,
@@ -1450,7 +1877,7 @@ export default function BulkImportModal({
                                 <label className="text-[8px] font-black uppercase text-slate-400">Design No</label>
                                 <input
                                   type="text"
-                                  value={variant?.designNo || variant?.name || ''}
+                                  value={variant?.designNo ?? ''}
                                   onChange={(e) => {
                                     const desVal = e.target.value;
                                     setStagedProducts(prev => {
@@ -1460,7 +1887,7 @@ export default function BulkImportModal({
                                       const prevVar = vList[imgIdx];
                                       vList[imgIdx] = {
                                         id: prevVar?.id || `v_${Date.now()}_${imgIdx}`,
-                                        name: desVal,
+                                        name: desVal.trim() || prevVar?.name || (item.design?.trim() ? `${item.design.trim()}-${imgIdx + 1}` : `Model ${imgIdx + 1}`),
                                         location: prevVar?.location || item.location || '',
                                         designNo: desVal,
                                         inStock: prevVar?.inStock !== false,
@@ -1471,7 +1898,7 @@ export default function BulkImportModal({
                                       return updated;
                                     });
                                   }}
-                                  placeholder={currentProduct.design ? `${currentProduct.design}-${imgIdx + 1}` : `Model ${imgIdx + 1}`}
+                                  placeholder={currentProduct.design?.trim() ? `${currentProduct.design.trim()}-${imgIdx + 1}` : 'Optional (Blank)'}
                                   className="w-full px-2.5 py-1.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl text-xs font-bold outline-none focus:border-[#5d51e8]"
                                 />
                               </div>

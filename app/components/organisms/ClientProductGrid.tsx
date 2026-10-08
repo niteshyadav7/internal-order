@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Search, ShoppingCart, Loader2, Check, SlidersHorizontal, RotateCcw, X, ChevronUp, ChevronLeft, ChevronRight, PackageX, Sparkles, Eye, Share2 } from 'lucide-react';
+import { Search, ShoppingCart, Loader2, Check, SlidersHorizontal, RotateCcw, X, ChevronUp, ChevronLeft, ChevronRight, PackageX, Sparkles, Eye, Share2, ZoomIn } from 'lucide-react';
 import { Product, ProductVariant, getPriceRange } from '../../lib/db';
 import ProductPreview from '../molecules/ProductPreview';
 import ProductDetailSheet from './ProductDetailSheet';
 import { transformImageUrl } from '../../lib/image';
+import InteractiveImageZoomModal from '../ui/InteractiveImageZoomModal';
 import Loader from '../atoms/Loader';
 
 const triggerHaptic = (type: 'light' | 'double' | 'success') => {
@@ -81,6 +82,7 @@ function ReelProductCard({
 
   const isSelected = selectedIds.has((product.id || '') + '|' + (activeVariant?.name || ''));
   const [copied, setCopied] = useState(false);
+  const [showZoomModal, setShowZoomModal] = useState(false);
 
   const handleShare = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -372,6 +374,19 @@ function ReelProductCard({
             >
               {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4" />}
             </button>
+            {isWeb && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowZoomModal(true);
+                }}
+                className="p-3.5 rounded-2xl bg-white/10 hover:bg-white/20 backdrop-blur-md text-white border border-white/15 transition-all active:scale-90 cursor-pointer flex-shrink-0"
+                title="HD Zoom In / Out (+ / - / %)"
+              >
+                <ZoomIn className="w-4 h-4 text-white" />
+              </button>
+            )}
           </div>
         ) : (
           <div className="flex items-center gap-2 w-full flex-shrink-0">
@@ -402,10 +417,32 @@ function ReelProductCard({
             >
               {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4" />}
             </button>
+            {isWeb && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowZoomModal(true);
+                }}
+                className="p-3.5 rounded-2xl bg-white/10 hover:bg-white/20 backdrop-blur-md text-white border border-white/15 transition-all active:scale-90 cursor-pointer flex-shrink-0"
+                title="HD Zoom In / Out (+ / - / %)"
+              >
+                <ZoomIn className="w-4 h-4 text-white" />
+              </button>
+            )}
           </div>
         )}
       </div>
 
+      {/* Interactive HD Zoom Canvas Modal */}
+      {showZoomModal && isWeb && (
+        <InteractiveImageZoomModal
+          imageUrl={currentImageUrl}
+          title={product.nameEn}
+          subtitle={`Code: ${product.code || product.id} • ${product.category}${activeVariant ? ` • ${activeVariant.name}` : ''}`}
+          onClose={() => setShowZoomModal(false)}
+        />
+      )}
     </div>
   );
 }

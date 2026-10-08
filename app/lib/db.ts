@@ -410,21 +410,40 @@ export interface Order {
 
 // Fetch all products from Firestore
 export async function getProducts(): Promise<Product[]> {
-  if (!db) return [];
-  try {
-    const productsRef = collection(db, 'products');
-    const q = query(productsRef);
-    const querySnapshot = await getDocs(q);
-    const products: Product[] = [];
-    querySnapshot.forEach((doc) => {
-      products.push({ id: doc.id, ...doc.data() } as Product);
-    });
-    // Sort by creation date descending
-    return products.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  } catch (error) {
-    console.error("Error in getProducts:", error);
-    return [];
+  if (db) {
+    try {
+      const productsRef = collection(db, 'products');
+      const q = query(productsRef);
+      const querySnapshot = await getDocs(q);
+      const products: Product[] = [];
+      querySnapshot.forEach((doc) => {
+        products.push({ id: doc.id, ...doc.data() } as Product);
+      });
+      // Sort by creation date descending
+      if (products.length > 0) {
+        return products.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      }
+    } catch (error) {
+      console.warn("Client Firestore getProducts blocked or failed, attempting public API fallback:", error);
+    }
   }
+
+  // Fallback to public products endpoint for guests / unauthenticated visitors
+  if (typeof window !== 'undefined') {
+    try {
+      const res = await fetch('/api/products/public');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && Array.isArray(json.products)) {
+          return json.products as Product[];
+        }
+      }
+    } catch (apiErr) {
+      console.error("Public products fetch failed:", apiErr);
+    }
+  }
+
+  return [];
 }
 
 export interface PaginatedProductsResult {
@@ -467,47 +486,75 @@ export async function getProductsPaginated(
 
     return { products, lastVisible, hasMore };
   } catch (error) {
-    console.error("Error in getProductsPaginated:", error);
+    console.warn("Error in getProductsPaginated, attempting public API fallback:", error);
+    // If client pagination fails due to auth, fetch public catalog
+    if (typeof window !== 'undefined') {
+      try {
+        const res = await fetch('/api/products/public');
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.products)) {
+            return { products: json.products as Product[], lastVisible: null, hasMore: false };
+          }
+        }
+      } catch (e) {}
+    }
     return { products: [], lastVisible: null, hasMore: false };
   }
 }
 
 // Fetch a single product by Firestore Document ID or Product Code fallback
 export async function getProductById(id: string): Promise<Product | null> {
-  if (!db || !id) return null;
-  try {
-    // 1. Try fetching by Firestore Document ID
-    const docRef = doc(db, 'products', id);
-    const docSnap = await getDoc(docRef);
-    if (docSnap.exists()) {
-      return { id: docSnap.id, ...docSnap.data() } as Product;
-    }
+  if (!id) return null;
+  if (db) {
+    try {
+      // 1. Try fetching by Firestore Document ID
+      const docRef = doc(db, 'products', id);
+      const docSnap = await getDoc(docRef);
+      if (docSnap.exists()) {
+        return { id: docSnap.id, ...docSnap.data() } as Product;
+      }
 
-    // 2. Fallback: Search by exact product code (e.g. 'C503')
-    const productsRef = collection(db, 'products');
-    const qCode = query(productsRef, where('code', '==', id), limit(1));
-    const codeSnap = await getDocs(qCode);
-    if (!codeSnap.empty) {
-      const firstDoc = codeSnap.docs[0];
-      return { id: firstDoc.id, ...firstDoc.data() } as Product;
-    }
-
-    // 3. Fallback: Try uppercase code
-    const upperId = id.toUpperCase();
-    if (upperId !== id) {
-      const qUpper = query(productsRef, where('code', '==', upperId), limit(1));
-      const upperSnap = await getDocs(qUpper);
-      if (!upperSnap.empty) {
-        const firstDoc = upperSnap.docs[0];
+      // 2. Fallback: Search by exact product code (e.g. 'C503')
+      const productsRef = collection(db, 'products');
+      const qCode = query(productsRef, where('code', '==', id), limit(1));
+      const codeSnap = await getDocs(qCode);
+      if (!codeSnap.empty) {
+        const firstDoc = codeSnap.docs[0];
         return { id: firstDoc.id, ...firstDoc.data() } as Product;
       }
-    }
 
-    return null;
-  } catch (error) {
-    console.error("Error in getProductById:", error);
-    return null;
+      // 3. Fallback: Try uppercase code
+      const upperId = id.toUpperCase();
+      if (upperId !== id) {
+        const qUpper = query(productsRef, where('code', '==', upperId), limit(1));
+        const upperSnap = await getDocs(qUpper);
+        if (!upperSnap.empty) {
+          const firstDoc = upperSnap.docs[0];
+          return { id: firstDoc.id, ...firstDoc.data() } as Product;
+        }
+      }
+    } catch (error) {
+      console.warn("Client Firestore getProductById failed or permission denied, falling back to public API:", error);
+    }
   }
+
+  // 4. Reliable Public API Fallback (Works for logged out users, guest links, incognito windows)
+  if (typeof window !== 'undefined') {
+    try {
+      const res = await fetch(`/api/product/${encodeURIComponent(id)}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.product) {
+          return json.product as Product;
+        }
+      }
+    } catch (apiErr) {
+      console.error("Public API getProductById fetch failed:", apiErr);
+    }
+  }
+
+  return null;
 }
 
 // Add a new product (Admin)
@@ -517,6 +564,7 @@ export async function createProduct(product: Omit<Product, 'id' | 'createdAt'>):
     const productsRef = collection(db, 'products');
     const newProduct = sanitizeForFirestore({
       inStock: true,
+      approvalStatus: product.approvalStatus || 'pending_review',
       ...product,
       createdAt: new Date().toISOString()
     });
@@ -824,6 +872,63 @@ export async function updateProductWithApproval(
     console.error("Error in updateProductWithApproval:", error);
     throw error;
   }
+}
+
+// Batch Approve Products (Checker Multi-Item Approval with Self-Approval Guard)
+export async function batchApproveProducts(
+  productIds: string[],
+  reviewer: { uid: string; name: string; email: string },
+  note: string = 'Batch approved by second reviewer'
+): Promise<{ approvedCount: number; skippedCount: number; errors: string[] }> {
+  if (!db || productIds.length === 0) return { approvedCount: 0, skippedCount: 0, errors: [] };
+  let approvedCount = 0;
+  let skippedCount = 0;
+  const errors: string[] = [];
+
+  for (const pid of productIds) {
+    try {
+      const productRef = doc(db, 'products', pid);
+      const snap = await getDoc(productRef);
+      if (!snap.exists()) continue;
+      const data = snap.data() as Product;
+
+      // Maker-Checker: Uploader/Modifier cannot approve their own item
+      const lastAuthorUid = data.lastModifiedBy?.uid || data.createdBy?.uid;
+      if (lastAuthorUid && lastAuthorUid === reviewer.uid) {
+        skippedCount++;
+        errors.push(`"${data.nameEn}": Self-approval restricted (you uploaded or modified this item).`);
+        continue;
+      }
+
+      const newRecord: ProductApprovalRecord = {
+        action: 'APPROVED',
+        userUid: reviewer.uid,
+        userName: reviewer.name,
+        userEmail: reviewer.email,
+        timestamp: new Date().toISOString(),
+        note
+      };
+
+      const currentHistory = Array.isArray(data.approvalHistory) ? data.approvalHistory : [];
+
+      await updateDoc(productRef, {
+        approvalStatus: 'approved',
+        approvedBy: {
+          uid: reviewer.uid,
+          name: reviewer.name,
+          email: reviewer.email,
+          at: new Date().toISOString()
+        },
+        approvalHistory: [...currentHistory, newRecord],
+        reviewNotes: deleteField()
+      });
+      approvedCount++;
+    } catch (err: any) {
+      errors.push(`Error approving product ${pid}: ${err.message || String(err)}`);
+    }
+  }
+
+  return { approvedCount, skippedCount, errors };
 }
 
 
@@ -1244,24 +1349,42 @@ const DEFAULT_SETTINGS: GlobalSettings = {
 
 // Retrieve Global Settings from Firestore
 export async function getGlobalSettings(): Promise<GlobalSettings> {
-  if (!db) return DEFAULT_SETTINGS;
-  try {
-    const docRef = doc(db, 'settings', 'global');
-    const docSnap = await getDoc(docRef);
-    if (docSnap.exists()) {
-      const data = docSnap.data();
-      return {
-        categories: data.categories || DEFAULT_SETTINGS.categories,
-        priceRangePct: data.priceRangePct !== undefined ? data.priceRangePct : DEFAULT_SETTINGS.priceRangePct
-      };
+  if (db) {
+    try {
+      const docRef = doc(db, 'settings', 'global');
+      const docSnap = await getDoc(docRef);
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        return {
+          categories: data.categories || DEFAULT_SETTINGS.categories,
+          priceRangePct: data.priceRangePct !== undefined ? data.priceRangePct : DEFAULT_SETTINGS.priceRangePct
+        };
+      }
+      // Seed default settings if not exists
+      await setDoc(docRef, DEFAULT_SETTINGS);
+      return DEFAULT_SETTINGS;
+    } catch (err) {
+      console.warn("Error fetching global settings from client Firestore, attempting public fallback:", err);
     }
-    // Seed default settings if not exists
-    await setDoc(docRef, DEFAULT_SETTINGS);
-    return DEFAULT_SETTINGS;
-  } catch (err) {
-    console.error("Error fetching global settings:", err);
-    return DEFAULT_SETTINGS;
   }
+
+  // Public fallback for guest / unauthenticated users
+  if (typeof window !== 'undefined') {
+    try {
+      const res = await fetch('/api/settings/public');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.settings) {
+          return {
+            categories: json.settings.categories || DEFAULT_SETTINGS.categories,
+            priceRangePct: json.settings.priceRangePct !== undefined ? json.settings.priceRangePct : DEFAULT_SETTINGS.priceRangePct
+          };
+        }
+      }
+    } catch (e) {}
+  }
+
+  return DEFAULT_SETTINGS;
 }
 
 // Update Global Settings in Firestore

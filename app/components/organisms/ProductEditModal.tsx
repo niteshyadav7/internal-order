@@ -91,6 +91,8 @@ export default function ProductEditModal({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         if (activeFullImage) {
           setActiveFullImage(null);
         } else {
@@ -112,12 +114,13 @@ export default function ProductEditModal({
     if (variants.length !== images.length) {
       const updatedVariants: ProductVariant[] = images.map((_, idx) => {
         const existing = variants[idx];
-        const defaultName = design ? `${design}-${idx + 1}` : `Model ${idx + 1}`;
+        const defaultName = design?.trim() ? `${design.trim()}-${idx + 1}` : `Model ${idx + 1}`;
+        const defaultDesignNo = design?.trim() ? `${design.trim()}-${idx + 1}` : '';
         return {
           id: existing?.id || `v_auto_${idx}_${Date.now()}`,
-          name: existing?.designNo || existing?.name || defaultName,
+          name: existing?.name || defaultName,
           location: existing?.location || location || '',
-          designNo: existing?.designNo || existing?.name || defaultName,
+          designNo: existing?.designNo !== undefined ? existing.designNo : defaultDesignNo,
           inStock: existing?.inStock !== false,
           imageIndex: idx
         };
@@ -709,14 +712,18 @@ export default function ProductEditModal({
                             <label className="text-[8px] font-black uppercase text-slate-400 block mb-0.5">Design No</label>
                             <input
                               type="text"
-                              value={variant.designNo || variant.name || ''}
+                              value={variant.designNo ?? ''}
                               onChange={(e) => {
                                 const val = e.target.value;
                                 const updated = [...variants];
-                                updated[idx] = { ...updated[idx], designNo: val, name: val };
+                                updated[idx] = { 
+                                  ...updated[idx], 
+                                  designNo: val, 
+                                  name: val.trim() || updated[idx]?.name || (design?.trim() ? `${design.trim()}-${idx + 1}` : `Model ${idx + 1}`) 
+                                };
                                 onVariantsChange(updated);
                               }}
-                              placeholder={design ? `${design}-${idx + 1}` : `Model ${idx + 1}`}
+                              placeholder={design?.trim() ? `${design.trim()}-${idx + 1}` : 'Optional (Blank)'}
                               className="w-full px-2 py-1 bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-lg text-xs font-bold outline-none focus:border-[#5d51e8] text-slate-800 dark:text-slate-100"
                             />
                           </div>

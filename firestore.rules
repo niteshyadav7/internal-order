@@ -33,9 +33,9 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Products collection - any authenticated user can read, staff (admin/salesman) can write/edit stock
+    // Products collection - public catalog can be read by anyone, staff (admin/salesman) can write/edit stock
     match /products/{productId} {
-      allow read: if request.auth != null;
+      allow read: if true;
       allow write: if isStaff();
     }
 
@@ -57,9 +57,9 @@ service cloud.firestore {
       allow read, write: if request.auth != null;
     }
 
-    // Settings collection - any authenticated user can read, only admin can write
+    // Settings collection - public store settings can be read by anyone, only admin can write
     match /settings/{settingId} {
-      allow read: if request.auth != null;
+      allow read: if true;
       allow write: if isAdmin();
     }
 

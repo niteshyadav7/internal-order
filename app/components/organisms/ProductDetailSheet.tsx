@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Check, ChevronLeft, ChevronRight, ShoppingCart, ZoomIn, Share2 } from 'lucide-react';
 import { Product, ProductVariant, getPriceRange } from '../../lib/db';
 import { transformImageUrl } from '../../lib/image';
+import InteractiveImageZoomModal from '../ui/InteractiveImageZoomModal';
 
 interface ProductDetailSheetProps {
   isOpen: boolean;
@@ -28,7 +29,7 @@ export default function ProductDetailSheet({
 }: ProductDetailSheetProps) {
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [activeVariant, setActiveVariant] = useState<ProductVariant | null>(null);
-  const [isZoomEnabled, setIsZoomEnabled] = useState(false);
+  const [showZoomModal, setShowZoomModal] = useState(false);
   const [copied, setCopied] = useState(false);
   const [zoomStyle, setZoomStyle] = useState<React.CSSProperties>({
     transform: 'scale(1)',
@@ -61,7 +62,6 @@ export default function ProductDetailSheet({
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isZoomEnabled) return;
     const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
     const x = ((e.clientX - left) / width) * 100;
     const y = ((e.clientY - top) / height) * 100;
@@ -83,7 +83,6 @@ export default function ProductDetailSheet({
   useEffect(() => {
     if (product) {
       setActiveImageIdx(0);
-      setIsZoomEnabled(false);
       setZoomStyle({
         transform: 'scale(1)',
         transformOrigin: 'center center'
@@ -107,12 +106,25 @@ export default function ProductDetailSheet({
 
   // Reset zoom when active image index changes
   useEffect(() => {
-    setIsZoomEnabled(false);
     setZoomStyle({
       transform: 'scale(1)',
       transformOrigin: 'center center'
     });
   }, [activeImageIdx]);
+
+  // Handle ESC key to safely close sheet
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   // Derive selection state from the active variant key
   const isSelected = product ? selectedIds.has((product.id || '') + '|' + (activeVariant?.name || '')) : false;
@@ -192,7 +204,8 @@ export default function ProductDetailSheet({
         <div className="overflow-y-auto flex-grow pb-8">
           {/* Gallery Carousel Section */}
           <div 
-            className="relative h-64 sm:h-80 bg-slate-100 dark:bg-zinc-950 flex items-center justify-center overflow-hidden flex-shrink-0"
+            onClick={() => isWebLink && setShowZoomModal(true)}
+            className="relative h-64 sm:h-80 bg-slate-100 dark:bg-zinc-950 flex items-center justify-center overflow-hidden flex-shrink-0 cursor-zoom-in"
             onMouseMove={handleMouseMove}
             onMouseLeave={handleMouseLeave}
           >
@@ -213,21 +226,19 @@ export default function ProductDetailSheet({
               </div>
             )}
 
-            {/* Toggleable Zoom Button (Top Row / Corner) */}
+            {/* Interactive HD Zoom Inspector Button */}
             {isWebLink && (
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setIsZoomEnabled(!isZoomEnabled);
+                  setShowZoomModal(true);
                 }}
-                className={`absolute top-4 left-4 z-20 w-9 h-9 flex items-center justify-center rounded-full border shadow-md transition-all active:scale-90 cursor-pointer ${
-                  isZoomEnabled
-                    ? 'bg-[#5d51e8] border-[#5d51e8] text-white shadow-[#5d51e8]/20'
-                    : 'bg-white/80 dark:bg-zinc-800/80 border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-700'
-                }`}
-                title="Toggle hover zoom"
+                className="absolute top-4 left-4 z-20 px-3 py-1.5 flex items-center gap-1.5 rounded-full bg-black/60 hover:bg-black/80 text-white backdrop-blur-md border border-white/20 shadow-lg text-xs font-black transition-all active:scale-95 cursor-pointer"
+                title="Open HD Zoom Inspector (% & Pan)"
               >
-                <ZoomIn className="w-4 h-4" />
+                <ZoomIn className="w-3.5 h-3.5 text-amber-300" />
+                <span>HD Zoom</span>
               </button>
             )}
             
@@ -406,6 +417,15 @@ export default function ProductDetailSheet({
           </div>
         )}
       </div>
+
+      {/* Interactive HD Zoom Inspector Modal */}
+      <InteractiveImageZoomModal
+        isOpen={showZoomModal}
+        onClose={() => setShowZoomModal(false)}
+        imageUrl={activeImageUrl || null}
+        title={product.nameEn}
+        subtitle={`${activeVariant ? `Model: ${activeVariant.name} • ` : ''}${product.code ? `Code: ${product.code} • ` : ''}${product.category}`}
+      />
     </div>
   );
 }

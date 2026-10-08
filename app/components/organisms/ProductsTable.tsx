@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Edit2, Trash2, Database, Upload, ArrowUp, ArrowDown, Loader2, ToggleLeft, ToggleRight, Eye, Download, Calendar, Filter, PackageX, Sparkles, AlertTriangle, RotateCcw, Layers, ChevronDown, ChevronUp, Share2, Check, ShieldCheck, Clock } from 'lucide-react';
+import { Edit2, Trash2, Database, Upload, ArrowUp, ArrowDown, Loader2, ToggleLeft, ToggleRight, Eye, Download, Calendar, Filter, PackageX, Sparkles, AlertTriangle, RotateCcw, Layers, ChevronDown, ChevronUp, Share2, Check, ShieldCheck, Clock, CheckCircle } from 'lucide-react';
 import { Product } from '../../lib/db';
 import { isProductMissingDesign, isProductMissingLocation, isProductIncomplete } from './BatchMissingFieldsModal';
 import Loader from '../atoms/Loader';
@@ -72,6 +72,8 @@ interface ProductsTableProps {
   onStartDateChange?: (date: string) => void;
   endDate?: string;
   onEndDateChange?: (date: string) => void;
+  currentUserId?: string;
+  onBatchApproveProducts?: () => void;
 }
 
 export default function ProductsTable({
@@ -120,7 +122,9 @@ export default function ProductsTable({
   startDate = '',
   onStartDateChange,
   endDate = '',
-  onEndDateChange
+  onEndDateChange,
+  currentUserId,
+  onBatchApproveProducts
 }: ProductsTableProps) {
   const allSelected = products.length > 0 && selectedProductIds.length === products.length;
   const [expandedDesigns, setExpandedDesigns] = useState<Set<string>>(new Set());
@@ -453,6 +457,17 @@ export default function ProductsTable({
                 </span>
               </div>
               <div className="flex items-center gap-2">
+                {onBatchApproveProducts && (
+                  <button
+                    type="button"
+                    onClick={onBatchApproveProducts}
+                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-black active:scale-95 cursor-pointer transition-colors flex items-center gap-1.5 shadow-sm"
+                    title="Batch Approve selected products as 2nd Admin (Checker)"
+                  >
+                    <CheckCircle className="w-3.5 h-3.5" />
+                    <span>Approve Selected ({selectedProductIds.length})</span>
+                  </button>
+                )}
                 {onExportCSV && (
                   <button
                     type="button"
@@ -648,11 +663,23 @@ export default function ProductsTable({
                                       <button
                                         type="button"
                                         onClick={() => onOpenApprovalModal?.(product)}
-                                        className="inline-flex items-center gap-1 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-[9px] font-black px-2 py-0.5 rounded-md uppercase border border-amber-300 dark:border-amber-800 hover:bg-amber-100 cursor-pointer shadow-xs"
-                                        title="Click to review and 2-way approve product"
+                                        className={`inline-flex items-center gap-1 text-[9px] font-black px-2 py-0.5 rounded-md uppercase border cursor-pointer shadow-xs ${
+                                          currentUserId && (product.lastModifiedBy?.uid === currentUserId || product.createdBy?.uid === currentUserId)
+                                            ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                                            : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800 hover:bg-emerald-100'
+                                        }`}
+                                        title={
+                                          currentUserId && (product.lastModifiedBy?.uid === currentUserId || product.createdBy?.uid === currentUserId)
+                                            ? "You uploaded this. Waiting for 2nd Admin to verify."
+                                            : "You are the Checker. Click to review & approve."
+                                        }
                                       >
                                         <Clock className="w-2.5 h-2.5" />
-                                        <span>⏳ Needs 2nd Approval</span>
+                                        <span>
+                                          {currentUserId && (product.lastModifiedBy?.uid === currentUserId || product.createdBy?.uid === currentUserId)
+                                            ? `⏳ Uploaded by You (Awaiting Checker)`
+                                            : `✓ Verify & Approve (Uploaded by ${product.createdBy?.name || 'Admin'})`}
+                                        </span>
                                       </button>
                                     )}
                                     {product.approvalStatus === 'changes_requested' && (
@@ -674,6 +701,10 @@ export default function ProductsTable({
                                     </span>
                                     <span>•</span>
                                     <span>Code: {product.code || 'N/A'}</span>
+                                    <span>•</span>
+                                    <span className={product.design?.trim() ? "text-slate-600 dark:text-slate-300 font-bold" : "text-amber-600 dark:text-amber-400 font-black"}>
+                                      Design: {product.design?.trim() ? product.design.trim() : '— (Blank)'}
+                                    </span>
                                   </div>
 
                                   {/* Expandable all-designs breakdown grid */}
@@ -708,7 +739,7 @@ export default function ProductsTable({
                                               <div className="min-w-0 flex-1 text-left">
                                                 <div className="flex items-center gap-1 flex-wrap">
                                                   <span className="font-extrabold text-[11px] text-slate-800 dark:text-slate-200 truncate">
-                                                    Design: {v.designNo || v.name || `#${vIdx + 1}`}
+                                                    Design: {v.designNo?.trim() ? v.designNo.trim() : <span className="text-amber-600 dark:text-amber-400 font-black">{'— (Blank)'}</span>}
                                                   </span>
                                                   {v.isAbandoned ? (
                                                     <span className="text-[8px] font-black text-purple-700 dark:text-purple-300 bg-purple-100 dark:bg-purple-950 px-1 rounded">
@@ -759,7 +790,7 @@ export default function ProductsTable({
                                           return (
                                             <div key={vIdx} className="flex items-center gap-1.5 bg-white dark:bg-zinc-900 px-2 py-1 rounded-lg border border-purple-200 dark:border-purple-800 text-[10px]">
                                               <span className="font-bold text-slate-700 dark:text-slate-300">
-                                                Design: {v.designNo || v.name || `#${vIdx + 1}`}
+                                                Design: {v.designNo?.trim() ? v.designNo.trim() : (v.name ? `${v.name} (Blank)` : '— (Blank)')}
                                               </span>
                                               {v.location && (
                                                 <span className="text-amber-600 font-bold">({v.location})</span>
@@ -1005,6 +1036,10 @@ export default function ProductsTable({
                                 </span>
                                 <span>•</span>
                                 <span>Code: {product.code || 'N/A'}</span>
+                                <span>•</span>
+                                <span className={product.design?.trim() ? "text-slate-600 dark:text-slate-300 font-bold" : "text-amber-600 dark:text-amber-400 font-black"}>
+                                  Design: {product.design?.trim() ? product.design.trim() : '— (Blank)'}
+                                </span>
                               </div>
 
                               {/* Mobile Expandable Designs Breakdown */}
@@ -1026,7 +1061,7 @@ export default function ProductsTable({
                                           )}
                                           <div className="min-w-0 flex-1 flex items-center justify-between gap-1">
                                             <span className="font-extrabold truncate">
-                                              Design: {v.designNo || v.name || `#${vIdx + 1}`}
+                                              Design: {v.designNo?.trim() ? v.designNo.trim() : <span className="text-amber-600 dark:text-amber-400 font-black">{'— (Blank)'}</span>}
                                             </span>
                                             <span className="text-amber-600 font-bold text-[9px] flex-shrink-0">
                                               Loc: {v.location || 'N/A'}
@@ -1049,7 +1084,7 @@ export default function ProductsTable({
                                       if (!v.isAbandoned) return null;
                                       return (
                                         <div key={vIdx} className="flex items-center gap-1 bg-white dark:bg-zinc-900 px-1.5 py-0.5 rounded border border-purple-200 dark:border-purple-800 text-[9px]">
-                                          <span>{v.designNo || v.name || `#${vIdx + 1}`}</span>
+                                          <span>{v.designNo?.trim() ? `Design: ${v.designNo.trim()}` : (v.name ? `${v.name} (Blank)` : '— (Blank)')}</span>
                                           {onRestoreVariant && (
                                             <button
                                               type="button"
@@ -1080,13 +1115,21 @@ export default function ProductsTable({
                                 onClick={() => onOpenApprovalModal(product)}
                                 className={`p-1.5 rounded-lg border transition-all cursor-pointer flex items-center justify-center gap-1 text-[10px] font-black ${
                                   product.approvalStatus === 'pending_review' || product.approvalStatus === 'changes_requested'
-                                    ? 'bg-amber-500 text-white border-amber-500 shadow-sm'
+                                    ? (currentUserId && (product.lastModifiedBy?.uid === currentUserId || product.createdBy?.uid === currentUserId)
+                                        ? 'bg-amber-500 text-white border-amber-500 shadow-sm'
+                                        : 'bg-emerald-600 text-white border-emerald-600 shadow-sm')
                                     : 'bg-white dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300'
                                 }`}
                                 title="Review & 2-Way Approve"
                               >
                                 <ShieldCheck className="w-3.5 h-3.5" />
-                                <span>{product.approvalStatus === 'pending_review' ? 'Approve' : 'Review'}</span>
+                                <span>
+                                  {product.approvalStatus === 'pending_review'
+                                    ? (currentUserId && (product.lastModifiedBy?.uid === currentUserId || product.createdBy?.uid === currentUserId)
+                                        ? 'Awaiting Checker'
+                                        : 'Verify & Approve')
+                                    : 'Review'}
+                                </span>
                               </button>
                             )}
                             {(product.isAbandoned || dataFilter === 'abandoned') && onRestoreProduct && (

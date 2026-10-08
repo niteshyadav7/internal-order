@@ -25,9 +25,11 @@ interface BatchMissingFieldsModalProps {
 }
 
 export function isProductMissingDesign(p: Product): boolean {
+  // Missing if product-level design identifier is empty or blank
+  if (!p.design?.trim()) return true;
+  // Or missing if any active variant lacks designNo or has generic fallback
   if (p.variants && p.variants.length > 0) {
-    // Missing if any active variant lacks designNo or has blank/generic name without designNo
-    return p.variants.some(v => !v.isAbandoned && !v.designNo?.trim() && (!v.name?.trim() || v.name.toLowerCase().startsWith('model ')));
+    return p.variants.some(v => !v.isAbandoned && (!v.designNo?.trim() || v.designNo.toLowerCase().startsWith('model ')));
   }
   return false;
 }
@@ -80,6 +82,20 @@ export default function BatchMissingFieldsModal({
       setDrafts(initialDrafts);
     }
   }, [isOpen, productsList]);
+
+  // Handle ESC key to safely close modal
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   // Filter incomplete products
   const incompleteProducts = useMemo(() => {

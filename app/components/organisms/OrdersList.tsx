@@ -120,6 +120,27 @@ export default function OrdersList({
   // Lightbox State for Image Previews
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
 
+  // Handle ESC key to safely close lightbox or modal without browser interference
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxImage) {
+          e.preventDefault();
+          e.stopPropagation();
+          setLightboxImage(null);
+        } else if (selectedOrder) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedOrder(null);
+        }
+      }
+    };
+    if (lightboxImage || selectedOrder) {
+      window.addEventListener('keydown', handleKeyDown);
+    }
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [lightboxImage, selectedOrder]);
+
   // Group order items by product to neatly display variants together
   const groupedItems = useMemo(() => {
     if (!selectedOrder) return [];
@@ -540,7 +561,7 @@ export default function OrdersList({
                                       <span>Code: {item.code || 'N/A'}</span>
                                       <span>•</span>
                                       <span className="text-[#5d51e8] dark:text-indigo-400 font-extrabold">
-                                        Design: {item.designNo || item.design || item.selectedVariant || 'N/A'}
+                                        Design: {item.designNo?.trim() || item.design?.trim() || <span className="text-amber-600 dark:text-amber-400 font-bold">{'— (Blank)'}</span>}
                                       </span>
                                       {item.location && (
                                         <>
@@ -707,7 +728,7 @@ export default function OrdersList({
                                 <span>Code: {item.code || 'N/A'}</span>
                                 <span>•</span>
                                 <span className="text-[#5d51e8] dark:text-indigo-400 font-extrabold">
-                                  Design: {item.designNo || item.design || item.selectedVariant || 'N/A'}
+                                  Design: {item.designNo?.trim() || item.design?.trim() || <span className="text-amber-600 dark:text-amber-400 font-bold">{'— (Blank)'}</span>}
                                 </span>
                                 {item.location && (
                                   <>

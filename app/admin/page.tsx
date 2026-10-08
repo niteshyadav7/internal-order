@@ -39,6 +39,7 @@ import {
   approveProduct,
   requestChangesOnProduct,
   updateProductWithApproval,
+  batchApproveProducts,
   UserAuditRef,
   ProductApprovalStatus
 } from '../lib/db';
@@ -242,9 +243,9 @@ export default function AdminDashboard() {
   useEffect(() => {
     const autoVariants = newProdImages.map((_, idx) => ({
       id: `v_auto_${idx}_${Date.now()}`,
-      name: newProdDesign ? `${newProdDesign}-${idx + 1}` : `Model ${idx + 1}`,
+      name: newProdDesign?.trim() ? `${newProdDesign.trim()}-${idx + 1}` : `Model ${idx + 1}`,
       location: newProdLocation || '',
-      designNo: newProdDesign ? `${newProdDesign}-${idx + 1}` : `Model ${idx + 1}`,
+      designNo: newProdDesign?.trim() ? `${newProdDesign.trim()}-${idx + 1}` : '',
       inStock: true,
       imageIndex: idx
     }));
@@ -1281,9 +1282,9 @@ export default function AdminDashboard() {
         if (finalVariants.length === 0 && finalImages.length > 0) {
           finalVariants = finalImages.map((_, i) => ({
             id: `v_auto_${i}_${Date.now()}`,
-            name: newProdDesign ? `${newProdDesign}-${i + 1}` : `Model ${i + 1}`,
+            name: newProdDesign?.trim() ? `${newProdDesign.trim()}-${i + 1}` : `Model ${i + 1}`,
             location: newProdLocation || '',
-            designNo: newProdDesign ? `${newProdDesign}-${i + 1}` : `Model ${i + 1}`,
+            designNo: newProdDesign?.trim() ? `${newProdDesign.trim()}-${i + 1}` : '',
             inStock: true,
             imageIndex: i
           }));
@@ -1347,7 +1348,7 @@ export default function AdminDashboard() {
           role: performer.performerRole,
           at: new Date().toISOString()
         };
-        const defaultStatus: ProductApprovalStatus = isSuperAdmin ? 'approved' : 'pending_review';
+        const defaultStatus: ProductApprovalStatus = 'pending_review';
 
         const mainImageUrl = newProdImages.length > 0 ? newProdImages[0].url : newProdImageUrl;
         const addedProduct = await createProduct({
@@ -1369,16 +1370,18 @@ export default function AdminDashboard() {
           priceRangePct: newProdPriceRangePct.trim() ? parseFloat(newProdPriceRangePct) : undefined,
           minPrice: newProdMinPrice.trim() ? parseFloat(newProdMinPrice) : undefined,
           maxPrice: newProdMaxPrice.trim() ? parseFloat(newProdMaxPrice) : undefined,
-          approvalStatus: defaultStatus,
+          approvalStatus: 'pending_review',
           createdBy: auditUser,
           lastModifiedBy: auditUser,
-          approvedBy: isSuperAdmin ? auditUser : undefined,
+          approvedBy: undefined,
           approvalHistory: [
             {
-              action: isSuperAdmin ? 'approved' : 'submitted',
-              user: auditUser,
+              action: 'SUBMITTED',
+              userUid: auditUser.uid,
+              userName: auditUser.name,
+              userEmail: auditUser.email,
               timestamp: new Date().toISOString(),
-              note: isSuperAdmin ? 'Directly published by Super Admin' : 'Submitted for 2-way approval'
+              note: 'Uploaded and queued for 2nd Admin (Checker) verification'
             }
           ]
         } as any);
@@ -1402,9 +1405,7 @@ export default function AdminDashboard() {
           setNewProdMinPrice('');
           setNewProdMaxPrice('');
           setAdminToast({ 
-            message: isSuperAdmin 
-              ? "Product created and published live!" 
-              : "Product created & submitted for approval (pending second reviewer)!", 
+            message: "Product uploaded & submitted for 2nd Admin (Checker) verification!", 
             type: "success" 
           });
           logActivity({
@@ -1989,12 +1990,13 @@ export default function AdminDashboard() {
             finalVariants = [...existingInDb.variants];
           } else if (finalVariants.length < finalImages.length) {
             for (let i = finalVariants.length; i < finalImages.length; i++) {
-              const dName = item.design ? `${item.design}-${i + 1}` : `Model ${i + 1}`;
+              const dName = item.design?.trim() ? `${item.design.trim()}-${i + 1}` : `Model ${i + 1}`;
+              const dDesignNo = item.design?.trim() ? `${item.design.trim()}-${i + 1}` : '';
               finalVariants.push({
                 id: `v_auto_${i}_${Date.now()}`,
                 name: dName,
                 location: item.location || '',
-                designNo: dName,
+                designNo: dDesignNo,
                 inStock: true,
                 imageIndex: i
               });
@@ -2005,8 +2007,17 @@ export default function AdminDashboard() {
             ? finalImages[0].url 
             : (existingInDb.imageUrl && existingInDb.imageUrl !== 'gradient-indigo' ? existingInDb.imageUrl : 'gradient-indigo');
 
-          // UPDATE existing product doc
-          await updateProduct(existingInDb.id, {
+          const performer = getPerformerDetails();
+          const auditUser: UserAuditRef = {
+            uid: performer.performerUid,
+            name: performer.performerName,
+            email: performer.performerEmail,
+            role: performer.performerRole,
+            at: new Date().toISOString()
+          };
+
+          // UPDATE existing product doc and queue for 2nd reviewer
+          await updateProductWithApproval(existingInDb.id, {
             nameEn: item.nameEn,
             nameHi: item.nameHi || item.nameEn,
             descEn: item.descEn || '',
@@ -2024,11 +2035,20 @@ export default function AdminDashboard() {
             priceRangePct: finalPriceRangePct,
             minPrice: item.minPrice,
             maxPrice: item.maxPrice
-          } as any);
+          }, auditUser, false, 'Updated via Bulk Import (pending 2nd reviewer verification)');
           updatedCount++;
         } else {
           const mainImageUrl = item.images.length > 0 ? item.images[0].url : 'gradient-indigo';
-          // CREATE new product doc
+          const performer = getPerformerDetails();
+          const auditUser: UserAuditRef = {
+            uid: performer.performerUid,
+            name: performer.performerName,
+            email: performer.performerEmail,
+            role: performer.performerRole,
+            at: new Date().toISOString()
+          };
+
+          // CREATE new product doc in pending_review
           await createProduct({
             nameEn: item.nameEn,
             nameHi: item.nameHi || item.nameEn,
@@ -2046,15 +2066,28 @@ export default function AdminDashboard() {
             variants: item.variants,
             priceRangePct: finalPriceRangePct,
             minPrice: item.minPrice,
-            maxPrice: item.maxPrice
+            maxPrice: item.maxPrice,
+            approvalStatus: 'pending_review',
+            createdBy: auditUser,
+            lastModifiedBy: auditUser,
+            approvalHistory: [
+              {
+                action: 'SUBMITTED',
+                userUid: auditUser.uid,
+                userName: auditUser.name,
+                userEmail: auditUser.email,
+                timestamp: new Date().toISOString(),
+                note: 'Bulk imported via CSV and submitted for 2nd Admin (Checker) review'
+              }
+            ]
           } as any);
           createdCount++;
         }
       }
 
       const msg = updatedCount > 0
-        ? `Imported: ${createdCount} new products, updated ${updatedCount} existing products!`
-        : `Successfully imported ${createdCount} products to catalog!`;
+        ? `Bulk upload: ${createdCount} created & ${updatedCount} updated — submitted for 2nd Admin (Checker) review!`
+        : `Bulk upload: ${createdCount} new products queued for 2nd Admin (Checker) verification!`;
 
       setAdminToast({ message: msg, type: "success" });
       dispatch(fetchProductsThunk());
@@ -2135,15 +2168,14 @@ export default function AdminDashboard() {
       name: performer.performerName,
       email: performer.performerEmail
     };
-    const isSuperAdmin = !userProfile?.role || userProfile?.role === 'admin';
     try {
-      await approveProduct(product.id, reviewer, note, isSuperAdmin);
+      await approveProduct(product.id, reviewer, note, false);
       dispatch(fetchProductsThunk());
-      setAdminToast({ message: `"${product.nameEn}" successfully approved & published live!`, type: "success" });
+      setAdminToast({ message: `"${product.nameEn}" successfully verified & published live!`, type: "success" });
       logActivity({
         ...performer,
         action: 'APPROVE_PRODUCT' as any,
-        details: `Approved product "${product.nameEn}" for live catalog${note ? ` (${note})` : ''}`,
+        details: `Verified and approved product "${product.nameEn}" for live catalog${note ? ` (${note})` : ''}`,
         targetProductId: product.id,
         targetProductName: product.nameEn
       });
@@ -2206,6 +2238,46 @@ export default function AdminDashboard() {
     } catch (err: any) {
       console.error("Failed to direct publish:", err);
       setAdminToast({ message: err.message || "Failed to direct publish", type: "error" });
+    }
+  };
+
+  const handleBatchApproveProducts = async () => {
+    if (selectedProductIds.length === 0) return;
+    const performer = getPerformerDetails();
+    const reviewer = {
+      uid: performer.performerUid,
+      name: performer.performerName,
+      email: performer.performerEmail
+    };
+
+    try {
+      const result = await batchApproveProducts(selectedProductIds, reviewer, 'Batch approved by 2nd Admin (Checker)');
+      dispatch(fetchProductsThunk());
+      setSelectedProductIds([]);
+      if (result.approvedCount > 0 && result.skippedCount === 0) {
+        setAdminToast({
+          message: `Successfully approved ${result.approvedCount} product(s) live to catalog!`,
+          type: 'success'
+        });
+      } else if (result.approvedCount > 0 && result.skippedCount > 0) {
+        setAdminToast({
+          message: `Approved ${result.approvedCount} product(s) live. (${result.skippedCount} skipped: Maker-Checker self-approval restricted).`,
+          type: 'warning'
+        });
+      } else {
+        setAdminToast({
+          message: `Cannot approve selected products: ${result.errors[0] || 'Self-approval is blocked by Maker-Checker policy.'}`,
+          type: 'error'
+        });
+      }
+      logActivity({
+        ...performer,
+        action: 'APPROVE_PRODUCT' as any,
+        details: `Batch approved ${result.approvedCount} products (Skipped self-approvals: ${result.skippedCount})`
+      });
+    } catch (err: any) {
+      console.error('Batch approval failed:', err);
+      setAdminToast({ message: `Batch approval failed: ${err.message || String(err)}`, type: 'error' });
     }
   };
 
@@ -3338,6 +3410,40 @@ export default function AdminDashboard() {
                   )}
                 </div>
 
+                {pendingApprovalCount > 0 && (
+                  <div className="mb-4 p-4 rounded-2xl bg-gradient-to-r from-amber-500/15 via-amber-500/5 to-transparent border border-amber-300 dark:border-amber-800 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center font-black shadow-md shadow-amber-500/20 text-lg flex-shrink-0">
+                        🛡️
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-black text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                          <span>Maker-Checker Verification Required</span>
+                          <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-amber-500 text-white">
+                            {pendingApprovalCount} Pending
+                          </span>
+                        </h4>
+                        <p className="text-xs text-amber-700 dark:text-amber-300 mt-0.5">
+                          New or edited products require a 2nd Admin (Checker) to inspect details before going live to customers.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setProductDataFilter('pending-approval')}
+                        className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer shadow-sm ${
+                          productDataFilter === 'pending-approval'
+                            ? 'bg-amber-600 text-white shadow-amber-600/30'
+                            : 'bg-white dark:bg-zinc-800 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-700 hover:bg-amber-50'
+                        }`}
+                      >
+                        {productDataFilter === 'pending-approval' ? '✓ In Approval Queue' : 'Open Approval Queue →'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <ProductsTable
                   products={paginatedProducts}
                   allProductsList={productsList}
@@ -3388,6 +3494,8 @@ export default function AdminDashboard() {
                   onStartDateChange={setProductStartDate}
                   endDate={productEndDate}
                   onEndDateChange={setProductEndDate}
+                  currentUserId={getPerformerDetails().performerUid}
+                  onBatchApproveProducts={handleBatchApproveProducts}
                 />
 
                 <BulkImportModal

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   ShieldCheck, 
   Plus, 
@@ -57,6 +57,27 @@ export default function RoleManagement({ rolesList, loading = false, onRefresh }
   // Delete state
   const [deletingRoleId, setDeletingRoleId] = useState<string | null>(null);
   const [deletingRoleName, setDeletingRoleName] = useState<string>('');
+
+  // Handle ESC key to safely close modals
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showCreateModal) {
+          e.preventDefault();
+          e.stopPropagation();
+          setShowCreateModal(false);
+        } else if (editingRole) {
+          e.preventDefault();
+          e.stopPropagation();
+          setEditingRole(null);
+        }
+      }
+    };
+    if (showCreateModal || editingRole) {
+      window.addEventListener('keydown', handleKeyDown);
+    }
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showCreateModal, editingRole]);
 
   const toggleCreateTab = (tabKey: AdminTabKey) => {
     setCreateSelectedTabs(prev => 

@@ -25,6 +25,7 @@ import {
 import { Product, ProductVariant, getProductById, getPriceRange } from '../../lib/db';
 import { transformImageUrl } from '../../lib/image';
 import Toast, { ToastType } from '../../components/ui/Toast';
+import InteractiveImageZoomModal from '../../components/ui/InteractiveImageZoomModal';
 
 export default function ProductDetailPage() {
   const params = useParams<{ id: string }>();
@@ -37,7 +38,7 @@ export default function ProductDetailPage() {
   const [activeVariant, setActiveVariant] = useState<ProductVariant | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [toast, setToast] = useState<{ message: string; type: ToastType } | null>(null);
-  const [isZoomEnabled, setIsZoomEnabled] = useState<boolean>(false);
+  const [showZoomModal, setShowZoomModal] = useState<boolean>(false);
   const [zoomStyle, setZoomStyle] = useState<React.CSSProperties>({
     transform: 'scale(1)',
     transformOrigin: 'center center'
@@ -54,7 +55,22 @@ export default function ProductDetailPage() {
     async function loadProduct() {
       setLoading(true);
       try {
-        const data = await getProductById(productId);
+        let data = await getProductById(productId);
+        // Fallback to public server API if getProductById returned null (e.g. guest/unauthenticated user)
+        if (!data) {
+          try {
+            const res = await fetch(`/api/product/${encodeURIComponent(productId)}`);
+            if (res.ok) {
+              const json = await res.json();
+              if (json.success && json.product) {
+                data = json.product;
+              }
+            }
+          } catch (apiErr) {
+            console.error('Public API fallback error:', apiErr);
+          }
+        }
+
         if (isMounted) {
           setProduct(data);
           // Set page title for SEO & browser tab
@@ -111,7 +127,6 @@ export default function ProductDetailPage() {
 
   // Zoom handlers
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isZoomEnabled) return;
     const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
     const x = ((e.clientX - left) / width) * 100;
     const y = ((e.clientY - top) / height) * 100;
@@ -195,8 +210,8 @@ export default function ProductDetailPage() {
     );
 
     const designInfo = activeVariant 
-      ? `Design: ${activeVariant.designNo || activeVariant.name}${activeVariant.location ? ` (Rack: ${activeVariant.location})` : ''}`
-      : 'Standard';
+      ? `${activeVariant.designNo?.trim() ? `Design: ${activeVariant.designNo.trim()}` : activeVariant.name}${activeVariant.location ? ` (Rack: ${activeVariant.location})` : ''}`
+      : (product.design?.trim() ? `Design: ${product.design.trim()}` : 'Standard');
 
     const locationInfo = activeVariant?.location || 'N/A';
 
@@ -409,9 +424,10 @@ export default function ProductDetailPage() {
           {/* LEFT COLUMN: Photo Gallery & Zoom Box (Cols 1-7) */}
           <div className="lg:col-span-7 space-y-4">
             <div 
-              className="relative aspect-square sm:aspect-[4/3] w-full bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200/80 dark:border-zinc-800 shadow-md overflow-hidden flex items-center justify-center select-none"
+              className="relative aspect-square sm:aspect-[4/3] w-full bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200/80 dark:border-zinc-800 shadow-md overflow-hidden flex items-center justify-center select-none cursor-zoom-in group"
               onMouseMove={handleMouseMove}
               onMouseLeave={handleMouseLeave}
+              onClick={() => isWebLink && setShowZoomModal(true)}
             >
               {/* Product Image */}
               {isWebLink ? (
@@ -432,7 +448,7 @@ export default function ProductDetailPage() {
               )}
 
               {/* Floating Badges */}
-              <div className="absolute top-4 left-4 flex flex-col gap-2 z-10">
+              <div className="absolute top-4 left-4 flex flex-col gap-2 z-10 pointer-events-none">
                 <span className="px-3 py-1 rounded-xl bg-white/90 dark:bg-zinc-900/90 backdrop-blur-md border border-slate-200/80 dark:border-zinc-700/80 text-[11px] font-black uppercase tracking-wider text-slate-800 dark:text-white shadow-sm">
                   {product.category}
                 </span>
@@ -444,7 +460,7 @@ export default function ProductDetailPage() {
               </div>
 
               {/* Stock Badge Overlay */}
-              <div className="absolute top-4 right-4 z-10">
+              <div className="absolute top-4 right-4 z-10 pointer-events-none">
                 {isProductOutOfStock ? (
                   <span className="px-3 py-1 rounded-xl bg-rose-500 text-white text-[11px] font-black uppercase tracking-wider shadow-md">
                     Out of Stock
@@ -457,20 +473,19 @@ export default function ProductDetailPage() {
                 )}
               </div>
 
-              {/* Zoom Button Toggle */}
+              {/* Zoom Button Trigger */}
               {isWebLink && (
                 <button
                   type="button"
-                  onClick={() => setIsZoomEnabled(!isZoomEnabled)}
-                  className={`absolute bottom-4 right-4 z-20 px-3 py-1.5 rounded-xl border shadow-md transition-all active:scale-90 cursor-pointer flex items-center gap-1.5 text-xs font-black ${
-                    isZoomEnabled
-                      ? 'bg-[#5d51e8] border-[#5d51e8] text-white shadow-[#5d51e8]/30'
-                      : 'bg-white/90 dark:bg-zinc-800/90 border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:bg-white'
-                  }`}
-                  title="Toggle Zoom"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowZoomModal(true);
+                  }}
+                  className="absolute bottom-4 right-4 z-20 px-3 py-1.5 rounded-xl border border-slate-200/80 dark:border-zinc-700/80 shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 text-xs font-black bg-white/90 dark:bg-zinc-800/90 text-slate-800 dark:text-zinc-100 hover:bg-[#5d51e8] hover:text-white hover:border-[#5d51e8] group/btn backdrop-blur-md"
+                  title="Open Fullscreen Zoom Canvas (+ / - / %)"
                 >
-                  <ZoomIn className="w-3.5 h-3.5" />
-                  <span>{isZoomEnabled ? 'Zooming' : 'Zoom'}</span>
+                  <ZoomIn className="w-3.5 h-3.5 text-[#5d51e8] group-hover/btn:text-white" />
+                  <span>HD % Zoom</span>
                 </button>
               )}
 
@@ -807,6 +822,16 @@ export default function ProductDetailPage() {
           </div>
         </div>
       </footer>
+
+      {/* Interactive HD Zoom Canvas Modal */}
+      {showZoomModal && isWebLink && (
+        <InteractiveImageZoomModal
+          imageUrl={activeImageUrl}
+          title={product.nameEn}
+          subtitle={`Code: ${product.code || product.id} • ${product.category}${activeVariant ? ` • Design: ${activeVariant.designNo || activeVariant.name}` : ''}`}
+          onClose={() => setShowZoomModal(false)}
+        />
+      )}
     </div>
   );
 }
