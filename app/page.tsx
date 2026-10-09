@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, Suspense } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './context/AuthContext';
 import PendingApprovalView from './components/auth/PendingApprovalView';
@@ -35,7 +35,15 @@ export default function Home() {
 
   // If not logged in, render public catalog in guest browsing mode (does not force /login)
   if (!user) {
-    return <ProductCatalog isGuest={true} />;
+    return (
+      <Suspense fallback={
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-zinc-950">
+          <div className="w-8 h-8 border-3 border-[#5d51e8] border-t-transparent rounded-full animate-spin" />
+        </div>
+      }>
+        <ProductCatalog isGuest={true} />
+      </Suspense>
+    );
   }
 
   // If registration is not completed yet, show the onboarding form
@@ -54,5 +62,13 @@ export default function Home() {
     );
   }
 
-  return <ProductCatalog isGuest={false} />;
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-zinc-950">
+        <div className="w-8 h-8 border-3 border-[#5d51e8] border-t-transparent rounded-full animate-spin" />
+      </div>
+    }>
+      <ProductCatalog isGuest={false} />
+    </Suspense>
+  );
 }

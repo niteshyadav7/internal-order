@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { 
   Smartphone,
@@ -320,6 +320,9 @@ export const FALLBACK_PRODUCTS: Product[] = [
 
 export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean } = {}) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const targetProductId = searchParams ? (searchParams.get('product') || searchParams.get('p')) : null;
+  const [sharedTargetProduct, setSharedTargetProduct] = useState<Product | null>(null);
   const [lang, setLang] = useState<LangType>('en');
   const { user, profileName, userProfile, refreshProfile, logout } = useAuth();
   const isVisitorGuest = isGuest || !user;
@@ -382,6 +385,39 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
 
+  // Fetch shared product by ID or code if not present in initial batch
+  useEffect(() => {
+    if (!targetProductId) return;
+    const pid: string = targetProductId;
+
+    // 1. Check if already present in Redux products
+    const match = products.find(
+      p => p.id === pid || (p.code && p.code.toLowerCase() === pid.toLowerCase())
+    );
+    if (match) {
+      setSharedTargetProduct(match);
+      return;
+    }
+
+    // 2. Otherwise fetch from public server API
+    let isMounted = true;
+    async function fetchSharedProduct(idToFetch: string) {
+      try {
+        const res = await fetch(`/api/product/${encodeURIComponent(idToFetch)}`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && json.product && isMounted) {
+            setSharedTargetProduct(json.product);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load shared target product:', err);
+      }
+    }
+    fetchSharedProduct(pid);
+    return () => { isMounted = false; };
+  }, [targetProductId, products]);
+
   // Restore cart on mount (preserves selections if user navigates or signs in)
   useEffect(() => {
     try {
@@ -434,13 +470,22 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
   
   // Dynamic window/tab title
   useEffect(() => {
+    if (targetProductId) {
+      const activeProduct = sharedTargetProduct || products.find(
+        p => p.id === targetProductId || (p.code && p.code.toLowerCase() === targetProductId.toLowerCase())
+      );
+      if (activeProduct) {
+        document.title = `${activeProduct.nameEn}${activeProduct.code ? ` (${activeProduct.code})` : ''} - Balaji Textiles`;
+        return;
+      }
+    }
     const viewTitles: Record<string, string> = {
       products: 'Balaji Textiles - Shop Products',
       orders: 'Balaji Textiles - My Orders',
       profile: 'Balaji Textiles - My Profile'
     };
     document.title = viewTitles[activeView] || 'Balaji Textiles';
-  }, [activeView]);
+  }, [activeView, targetProductId, sharedTargetProduct, products]);
 
 
   // Profile edit states
@@ -726,19 +771,46 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
     }
   };
 
-  // Filter products by search query, hiding out-of-stock, abandoned, and unapproved items
-  const visibleProducts = products.filter(product => 
-    product.inStock !== false && 
-    !product.isAbandoned && 
-    (!product.approvalStatus || product.approvalStatus === 'approved')
-  );
-  const filteredProducts = visibleProducts.filter(product => {
-    const name = lang === 'en' ? product.nameEn : product.nameHi;
-    const desc = lang === 'en' ? product.descEn : product.descHi;
-    return name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-           desc.toLowerCase().includes(searchQuery.toLowerCase()) ||
-           product.category.toLowerCase().includes(searchQuery.toLowerCase());
-  });
+  // Merge sharedTargetProduct into all products if not present
+  const baseVisibleProducts = useMemo(() => {
+    const list = sharedTargetProduct && !products.some(p => p.id === sharedTargetProduct.id)
+      ? [sharedTargetProduct, ...products]
+      : products;
+
+    return list.filter(product => 
+      product.inStock !== false && 
+      !product.isAbandoned && 
+      (!product.approvalStatus || product.approvalStatus === 'approved')
+    );
+  }, [products, sharedTargetProduct]);
+
+  // Prioritize target product at index 0 for instant display in Insta reel & grid
+  const visibleProducts = useMemo(() => {
+    if (!targetProductId) return baseVisibleProducts;
+
+    const targetIdx = baseVisibleProducts.findIndex(
+      p => p.id === targetProductId || (p.code && p.code.toLowerCase() === targetProductId.toLowerCase())
+    );
+
+    if (targetIdx <= 0) return baseVisibleProducts;
+
+    const target = baseVisibleProducts[targetIdx];
+    const rest = baseVisibleProducts.filter((_, idx) => idx !== targetIdx);
+    return [target, ...rest];
+  }, [baseVisibleProducts, targetProductId]);
+
+  const filteredProducts = useMemo(() => {
+    return visibleProducts.filter(product => {
+      const name = lang === 'en' ? product.nameEn : product.nameHi;
+      const desc = lang === 'en' ? product.descEn : product.descHi;
+      const q = searchQuery.toLowerCase().trim();
+      return !q ||
+             name.toLowerCase().includes(q) || 
+             desc.toLowerCase().includes(q) ||
+             product.category.toLowerCase().includes(q) ||
+             (product.code && product.code.toLowerCase().includes(q));
+    });
+  }, [visibleProducts, lang, searchQuery]);
 
   return (
     <div className={`min-h-screen flex flex-col font-sans transition-colors duration-300 ${activeView === 'products' ? 'bg-black md:bg-slate-50 md:dark:bg-zinc-950 pb-0 md:pb-24' : 'bg-slate-50 dark:bg-zinc-950 pb-36 sm:pb-24'}`}>
@@ -1116,6 +1188,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
           <ClientProductGrid
             products={visibleProducts}
             filteredProducts={filteredProducts}
+            initialProductId={targetProductId || undefined}
             loading={loading}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}

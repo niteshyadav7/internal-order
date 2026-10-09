@@ -1605,7 +1605,7 @@ export function subscribeToActivityLogs(
 }
 
 // Admin Navigation Tabs
-export type AdminTabKey = 'users' | 'staff' | 'orders' | 'products' | 'fields' | 'notifications' | 'logs' | 'roles';
+export type AdminTabKey = 'users' | 'staff' | 'orders' | 'products' | 'barcodes' | 'fields' | 'notifications' | 'logs' | 'roles';
 
 // Dynamic Role Permission Schema
 export interface RolePermission {
@@ -1623,21 +1623,21 @@ export const DEFAULT_SYSTEM_ROLES: RolePermission[] = [
     id: 'admin',
     name: 'Super Admin',
     description: 'Full administrative power across all features and settings.',
-    allowedTabs: ['users', 'staff', 'orders', 'products', 'fields', 'notifications', 'logs', 'roles'],
+    allowedTabs: ['users', 'staff', 'orders', 'products', 'barcodes', 'fields', 'notifications', 'logs', 'roles'],
     isSystem: true
   },
   {
     id: 'sub-admin',
     name: 'Sub Admin',
     description: 'Management access for User Approvals, Order Requests, and Catalog.',
-    allowedTabs: ['users', 'orders', 'products', 'notifications'],
+    allowedTabs: ['users', 'orders', 'products', 'barcodes', 'notifications'],
     isSystem: true
   },
   {
     id: 'salesman',
     name: 'Salesman',
     description: 'Staff member managing order requests and product catalog.',
-    allowedTabs: ['orders', 'products'],
+    allowedTabs: ['orders', 'products', 'barcodes'],
     isSystem: true
   },
   {

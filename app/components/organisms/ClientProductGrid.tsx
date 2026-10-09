@@ -88,7 +88,7 @@ function ReelProductCard({
     e.stopPropagation();
     if (!product?.id) return;
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const shareUrl = `${origin}/product/${encodeURIComponent(product.id)}`;
+    const shareUrl = `${origin}/?product=${encodeURIComponent(product.id)}`;
 
     if (navigator.share) {
       try {
@@ -469,6 +469,7 @@ interface ClientProductGridProps {
   readOnly?: boolean;
   onFlagStock?: (product: Product) => void;
   flaggingProductId?: string | null;
+  initialProductId?: string;
 }
 
 // Hook for detecting mobile viewport
@@ -504,7 +505,8 @@ export default function ClientProductGrid({
   hasMore = false,
   readOnly = false,
   onFlagStock,
-  flaggingProductId = null
+  flaggingProductId = null,
+  initialProductId
 }: ClientProductGridProps) {
   const isMobile = useIsMobile();
   const [visibleCount, setVisibleCount] = useState(12);
@@ -515,7 +517,7 @@ export default function ClientProductGrid({
     e.stopPropagation();
     if (!product?.id) return;
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const shareUrl = `${origin}/product/${encodeURIComponent(product.id)}`;
+    const shareUrl = `${origin}/?product=${encodeURIComponent(product.id)}`;
 
     if (navigator.share) {
       try {
@@ -540,6 +542,7 @@ export default function ClientProductGrid({
   // States for detail modal
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
+  const initialOpenedRef = useRef<string | null>(null);
 
   // Dynamically calculate minimum and maximum price in catalog in a single O(N) pass
   const { absoluteMinPrice, absoluteMaxPrice } = useMemo(() => {
@@ -618,6 +621,29 @@ export default function ClientProductGrid({
     const matchesPrice = product.price >= minPriceFilter && product.price <= priceFilter;
     return matchesSearch && matchesCategory && matchesPrice;
   });
+
+  // Focus / open targeted product from shared deep link
+  useEffect(() => {
+    if (!initialProductId) return;
+
+    if (isMobile) {
+      if (reelsContainerRef.current) {
+        reelsContainerRef.current.scrollTop = 0;
+      }
+      setActiveReelIdx(0);
+    } else {
+      if (initialOpenedRef.current !== initialProductId && finalFilteredProducts.length > 0) {
+        const match = finalFilteredProducts.find(
+          p => p.id === initialProductId || (p.code && p.code.toLowerCase() === initialProductId.toLowerCase())
+        );
+        if (match) {
+          initialOpenedRef.current = initialProductId;
+          setDetailProduct(match);
+          setIsDetailOpen(true);
+        }
+      }
+    }
+  }, [initialProductId, isMobile, finalFilteredProducts]);
 
   // Predictive prefetching for smooth reels navigation and variant selection
   useEffect(() => {

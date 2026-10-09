@@ -135,7 +135,7 @@ export default function ProductsTable({
     const id = product.id;
     if (!id) return;
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const shareUrl = `${origin}/product/${encodeURIComponent(id)}`;
+    const shareUrl = `${origin}/?product=${encodeURIComponent(id)}`;
 
     if (navigator.share) {
       try {

@@ -91,6 +91,7 @@ import BulkOutOfStockModal, { OutOfStockRowItem } from '../components/organisms/
 import BatchMissingFieldsModal, { isProductMissingDesign, isProductMissingLocation, isProductIncomplete } from '../components/organisms/BatchMissingFieldsModal';
 import RoleManagement from '../components/organisms/RoleManagement';
 import ProductApprovalModal from '../components/organisms/ProductApprovalModal';
+import ProductBarcodesTab from '../components/organisms/ProductBarcodesTab';
 
 // Atoms for Form Components
 import { Input, Checkbox, Select } from '../components/atoms/Input';
@@ -115,19 +116,19 @@ export default function AdminDashboard() {
   const currentUserAllowedTabs = useMemo<AdminTabKey[]>(() => {
     const roleId = userProfile?.role || 'admin';
     if (roleId === 'admin') {
-      return ['users', 'staff', 'orders', 'products', 'fields', 'notifications', 'logs', 'roles'];
+      return ['users', 'staff', 'orders', 'products', 'barcodes', 'fields', 'notifications', 'logs', 'roles'];
     }
     const roleObj = rolesList.find(r => r.id === roleId);
     if (roleObj && roleObj.allowedTabs && roleObj.allowedTabs.length > 0) {
       return roleObj.allowedTabs;
     }
     if (roleId === 'sub-admin') {
-      return ['users', 'orders', 'products', 'notifications'];
+      return ['users', 'orders', 'products', 'barcodes', 'notifications'];
     }
     if (roleId === 'salesman') {
-      return ['orders', 'products'];
+      return ['orders', 'products', 'barcodes'];
     }
-    return ['users', 'staff', 'orders', 'products', 'fields', 'notifications', 'logs', 'roles'];
+    return ['users', 'staff', 'orders', 'products', 'barcodes', 'fields', 'notifications', 'logs', 'roles'];
   }, [userProfile?.role, rolesList]);
 
   // Tab protection: if user is on a tab they are not allowed to access, redirect to first allowed tab
@@ -144,6 +145,7 @@ export default function AdminDashboard() {
       staff: 'Admin - Staff Management',
       orders: 'Admin - Order Requests',
       products: 'Admin - Manage Catalog',
+      barcodes: 'Admin - Product Barcodes',
       logs: 'Admin - Activity Logs',
       fields: 'Admin - Profile Settings',
       notifications: 'Admin - Notifications',
@@ -3522,6 +3524,17 @@ export default function AdminDashboard() {
                   productsList={productsList}
                   onSaveBatch={handleBatchSaveMissingFields}
                   onExportCSV={(incompleteList) => handleExportCSV(false, incompleteList)}
+                />
+              </div>
+            )}
+
+            {/* Tab: Product Barcodes View */}
+            {activeTab === 'barcodes' && (
+              <div className="space-y-6 animate-in fade-in duration-300">
+                <ProductBarcodesTab
+                  products={productsList}
+                  categories={settingsCategories}
+                  priceRangePct={globalSettings?.priceRangePct || 5}
                 />
               </div>
             )}

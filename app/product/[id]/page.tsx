@@ -44,7 +44,16 @@ export default function ProductDetailPage() {
     transformOrigin: 'center center'
   });
 
-  // Fetch product from Firestore
+  // Redirect directly to main storefront feed with this product active
+  useEffect(() => {
+    if (productId) {
+      router.replace(`/?product=${encodeURIComponent(productId)}`);
+    } else {
+      router.replace('/');
+    }
+  }, [productId, router]);
+
+  // Fetch product from Firestore (fallback if client delay)
   useEffect(() => {
     if (!productId) {
       setLoading(false);

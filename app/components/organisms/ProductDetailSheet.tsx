@@ -39,7 +39,7 @@ export default function ProductDetailSheet({
   const handleShare = async () => {
     if (!product?.id) return;
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const shareUrl = `${origin}/product/${encodeURIComponent(product.id)}`;
+    const shareUrl = `${origin}/?product=${encodeURIComponent(product.id)}`;
 
     if (navigator.share) {
       try {

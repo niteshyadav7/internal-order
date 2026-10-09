@@ -10,7 +10,7 @@ export default function ShortProductRedirect() {
 
   useEffect(() => {
     if (id) {
-      router.replace(`/product/${encodeURIComponent(id)}`);
+      router.replace(`/?product=${encodeURIComponent(id)}`);
     } else {
       router.replace('/');
     }
