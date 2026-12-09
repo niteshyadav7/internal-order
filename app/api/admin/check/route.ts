@@ -1,15 +1,14 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
+import { verifyAdminSessionToken } from '../../../lib/session';
 
 export async function GET() {
   try {
     const cookieStore = await cookies();
     const session = cookieStore.get('admin_session');
+    const adminEmail = verifyAdminSessionToken(session?.value);
 
-    if (session && session.value) {
-      const adminEmail = session.value === 'authenticated'
-        ? (process.env.ADMIN_EMAIL || 'admin@gmail.com')
-        : session.value;
+    if (adminEmail) {
       return NextResponse.json({ success: true, authenticated: true, adminEmail });
     }
 
@@ -22,4 +21,3 @@ export async function GET() {
     );
   }
 }
-

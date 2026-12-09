@@ -1,7 +1,5 @@
 import { getMessaging, getToken, isSupported } from 'firebase/messaging';
-import { app } from './firebase';
-import { doc, updateDoc, arrayUnion } from 'firebase/firestore';
-import { db } from './db';
+import { app, auth } from './firebase';
 
 // Request notification permission and get FCM registration token
 export async function requestNotificationPermissionAndGetToken(uid: string): Promise<string | null> {
@@ -9,7 +7,7 @@ export async function requestNotificationPermissionAndGetToken(uid: string): Pro
 
   try {
     const supported = await isSupported();
-    if (!supported || !app || !db) {
+    if (!supported || !app) {
       console.log('FCM Messaging is not supported in this browser environment.');
       return null;
     }
@@ -36,14 +34,22 @@ export async function requestNotificationPermissionAndGetToken(uid: string): Pro
     const vapidKey = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY;
     const token = await getToken(messaging, {
       vapidKey: vapidKey || undefined,
-      serviceWorkerRegistration: swRegistration
+      serviceWorkerRegistration: swRegistration,
     });
 
     if (token && uid) {
-      // Save FCM token under user's profile in Firestore (arrayUnion prevents duplicates)
-      const userRef = doc(db, 'users', uid);
-      await updateDoc(userRef, {
-        fcmTokens: arrayUnion(token)
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      try {
+        const idToken = await auth?.currentUser?.getIdToken();
+        if (idToken) headers.Authorization = `Bearer ${idToken}`;
+      } catch {}
+
+      // Save FCM token under user's profile in Supabase PostgreSQL
+      await fetch('/api/db/users', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ uid, action: 'addFcmToken', token }),
       });
       console.log('FCM Token successfully registered & saved for salesman:', uid);
       return token;

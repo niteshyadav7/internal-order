@@ -9,9 +9,8 @@ import {
   signOut,
   sendPasswordResetEmail
 } from 'firebase/auth';
-import { doc, updateDoc } from 'firebase/firestore';
 import { auth, googleProvider } from '../lib/firebase';
-import { getOrCreateUserProfile, getUserProfile, UserProfile, db } from '../lib/db';
+import { getOrCreateUserProfile, getUserProfile, updateUserProfile, UserProfile } from '../lib/db';
 import { safeLocalStorage } from '../lib/safeStorage';
 import { AppDispatch } from './store';
 
@@ -87,9 +86,8 @@ export const signUpWithEmailThunk = createAsyncThunk(
         );
         if (profile) {
           safeLocalStorage.setItem(`auth_profile_${userCredential.user.uid}`, JSON.stringify(profile));
-          if (name && profile.name !== name && db) {
-            const userRef = doc(db, 'users', userCredential.user.uid);
-            await updateDoc(userRef, { name });
+          if (name && profile.name !== name) {
+            await updateUserProfile(userCredential.user.uid, { name });
             profile.name = name;
             dispatch(setAuthState({
               user: {

@@ -1,6 +1,5 @@
-import { initializeApp, getApps, cert, getApp } from 'firebase-admin/app';
+import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
 import fs from 'fs';
 import path from 'path';
 
@@ -41,11 +40,11 @@ export function getAdminApp() {
   if (serviceAccountPath) {
     try {
       const resolvedPath = serviceAccountPath.startsWith('.')
-        ? path.resolve(process.cwd(), serviceAccountPath)
+        ? path.resolve(/*turbopackIgnore: true*/ process.cwd(), serviceAccountPath)
         : serviceAccountPath;
       
-      if (fs.existsSync(resolvedPath)) {
-        const fileContent = fs.readFileSync(resolvedPath, 'utf8');
+      if (fs.existsSync(/*turbopackIgnore: true*/ resolvedPath)) {
+        const fileContent = fs.readFileSync(/*turbopackIgnore: true*/ resolvedPath, 'utf8');
         const serviceAccount = JSON.parse(fileContent);
         cachedAdminApp = initializeApp({
           credential: cert(serviceAccount),
@@ -101,12 +100,6 @@ export function getAdminAuth() {
   return getAuth(app);
 }
 
-export function getAdminDb() {
-  const app = getAdminApp();
-  return getFirestore(app);
-}
-
-// Keep legacy static exports for backwards compatibility (but initialized dynamically when imported)
+// Keep legacy static exports for backwards compatibility (Auth only — DB moved to Supabase/Prisma)
 export const adminApp = getApps().length > 0 ? getApps()[0]! : null;
 export const adminAuth = adminApp ? getAuth(adminApp) : null;
-export const adminDb = adminApp ? getFirestore(adminApp) : null;

@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getAdminAuth, getAdminDb } from '../../../lib/firebaseAdmin';
+import { getAdminAuth } from '../../../lib/firebaseAdmin';
+import { prisma } from '../../../lib/prisma';
+import { createAdminSessionToken } from '../../../lib/session';
 
 export async function POST(request: Request) {
   try {
@@ -44,20 +46,6 @@ export async function POST(request: Request) {
               console.warn('Identity toolkit lookup failed:', fetchErr);
             }
           }
-
-          // Tier 3: JWT Payload Base64 decode fallback
-          if (!verifiedEmail && !uid && idToken) {
-            try {
-              const parts = idToken.split('.');
-              if (parts.length === 3) {
-                const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString('utf8'));
-                verifiedEmail = payload.email || '';
-                uid = payload.user_id || payload.sub || '';
-              }
-            } catch (jwtErr) {
-              console.warn('JWT payload decode fallback failed:', jwtErr);
-            }
-          }
         }
 
         if (!verifiedEmail && !uid) {
@@ -71,20 +59,17 @@ export async function POST(request: Request) {
           isAuthenticated = true;
           authenticatedEmail = verifiedEmail.toLowerCase();
         } else {
-          // Check Firestore for user record using admin DB
-          const adminDb = getAdminDb();
-          let userData = null;
+          // Check Supabase PostgreSQL for user record via Prisma
+          let userData: any = null;
 
           if (uid) {
-            const userDoc = await adminDb.collection('users').doc(uid).get();
-            if (userDoc.exists) userData = userDoc.data();
+            userData = await prisma.user.findUnique({ where: { uid } });
           }
 
           if (!userData && verifiedEmail) {
-            const snapshot = await adminDb.collection('users').where('email', '==', verifiedEmail.trim()).get();
-            if (!snapshot.empty) {
-              userData = snapshot.docs[0].data();
-            }
+            userData = await prisma.user.findFirst({
+              where: { email: { equals: verifiedEmail.trim(), mode: 'insensitive' } }
+            });
           }
 
           if (userData) {
@@ -128,16 +113,13 @@ export async function POST(request: Request) {
         isAuthenticated = true;
         authenticatedEmail = expectedEmail.trim().toLowerCase();
       } else {
-        // Query Firestore users collection for staff/admin roles
+        // Query Supabase PostgreSQL users table for staff/admin roles
         try {
-          const adminDb = getAdminDb();
-          const usersRef = adminDb.collection('users');
-          const snapshot = await usersRef.where('email', '==', email.trim()).get();
-          
-          if (!snapshot.empty) {
-            const userDoc = snapshot.docs[0];
-            const userData = userDoc.data();
-            
+          const userData = await prisma.user.findFirst({
+            where: { email: { equals: email.trim(), mode: 'insensitive' } }
+          });
+
+          if (userData) {
             if (userData.role !== 'client') {
               if (userData.status !== 'approved') {
                 return NextResponse.json(
@@ -162,7 +144,7 @@ export async function POST(request: Request) {
             }
           }
         } catch (dbErr) {
-          console.error('Error verifying custom admin in Firestore:', dbErr);
+          console.error('Error verifying custom admin in Supabase:', dbErr);
         }
       }
     }
@@ -171,10 +153,11 @@ export async function POST(request: Request) {
       const response = NextResponse.json({ success: true });
       const isHttps = request.url.startsWith('https://') || request.headers.get('x-forwarded-proto') === 'https';
       
-      // Set a secure, HTTP-only cookie for admin session containing the email
+      // Set an HMAC-SHA256 signed, HTTP-only cookie for admin session
+      const signedToken = createAdminSessionToken(authenticatedEmail);
       response.cookies.set({
         name: 'admin_session',
-        value: authenticatedEmail,
+        value: signedToken,
         httpOnly: true,
         secure: isHttps,
         sameSite: 'lax',

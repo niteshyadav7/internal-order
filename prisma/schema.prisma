@@ -1,0 +1,157 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  uid                   String   @id
+  email                 String
+  name                  String
+  status                String   @default("pending")
+  createdAt             String
+  customDetails         Json?
+  registrationCompleted Boolean  @default(false)
+  requestedFirmName     String?
+  role                  String   @default("client")
+  plainPassword         String?
+  fcmTokens             String[] @default([])
+
+  @@index([email])
+  @@index([role])
+  @@index([createdAt])
+  @@map("users")
+}
+
+model Product {
+  id              String  @id @default(cuid())
+  nameEn          String
+  nameHi          String  @default("")
+  descEn          String  @default("")
+  descHi          String  @default("")
+  price           Float
+  unit            String
+  imageUrl        String  @default("")
+  category        String
+  createdAt       String
+  inStock         Boolean @default(true)
+  code            String?
+  design          String?
+  location        String?
+  brand           String?
+  images          Json?
+  variants        Json?
+  priceRangePct   Float?
+  minPrice        Float?
+  maxPrice        Float?
+  isAbandoned     Boolean @default(false)
+  abandonedAt     String?
+  abandonedReason String?
+  approvalStatus  String  @default("approved")
+  createdBy       Json?
+  lastModifiedBy  Json?
+  approvedBy      Json?
+  approvalHistory Json?
+  reviewNotes     String?
+
+  @@index([code])
+  @@index([createdAt])
+  @@index([approvalStatus, isAbandoned, inStock, createdAt])
+  @@map("products")
+}
+
+model Order {
+  id                   String  @id @default(cuid())
+  userUid              String
+  userName             String
+  userEmail            String
+  userFirmName         String?
+  items                Json
+  status               String  @default("pending")
+  createdAt            String
+  completedAt          String?
+  trackingNumber       String?
+  adminNotes           String?
+  salesmanNotes        String?
+  assignedSalesmanUid  String?
+  assignedSalesmanName String?
+  collaborators        Json?
+
+  @@index([userUid])
+  @@index([createdAt])
+  @@index([status, createdAt])
+  @@map("orders")
+}
+
+model ProfileField {
+  id        String  @id @default(cuid())
+  labelEn   String
+  labelHi   String
+  type      String  @default("text")
+  required  Boolean @default(false)
+  createdAt String
+
+  @@map("profile_fields")
+}
+
+model Setting {
+  id            String   @id
+  categories    String[] @default([])
+  priceRangePct Float    @default(5)
+
+  @@map("settings")
+}
+
+model Metadata {
+  id   String @id
+  data Json
+
+  @@map("metadata")
+}
+
+model StockAlert {
+  id             String  @id @default(cuid())
+  productId      String
+  productName    String
+  reportedByUid  String
+  reportedByName String
+  reason         String
+  createdAt      String
+  resolved       Boolean @default(false)
+  resolvedAt     String?
+
+  @@index([createdAt])
+  @@index([resolved, createdAt])
+  @@map("stock_alerts")
+}
+
+model ActivityLog {
+  id                String  @id @default(cuid())
+  action            String
+  performerUid      String
+  performerName     String
+  performerEmail    String
+  performerRole     String?
+  details           String
+  targetProductId   String?
+  targetProductName String?
+  timestamp         String
+
+  @@index([timestamp])
+  @@map("activity_logs")
+}
+
+model Role {
+  id          String   @id
+  name        String
+  description String   @default("")
+  allowedTabs String[] @default([])
+  createdAt   String
+  isSystem    Boolean  @default(false)
+
+  @@map("roles")
+}

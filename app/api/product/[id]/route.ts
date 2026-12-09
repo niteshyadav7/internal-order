@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getAdminDb } from '../../../lib/firebaseAdmin';
+import { prisma } from '../../../lib/prisma';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,45 +17,31 @@ export async function GET(
     }
 
     const decodedId = decodeURIComponent(id).trim();
-    const adminDb = getAdminDb();
-    const productsRef = adminDb.collection('products');
-
-    // 1. Try finding by Firestore Document ID
-    try {
-      const docRef = productsRef.doc(decodedId);
-      const docSnap = await docRef.get();
-      if (docSnap.exists) {
-        const data = docSnap.data();
-        return NextResponse.json({
-          success: true,
-          product: { id: docSnap.id, ...data }
-        });
-      }
-    } catch (docErr) {
-      // Document ID lookup error, proceed to fallback code lookups
-    }
-
-    // 2. Fallback: Search by exact product code (e.g. 'C503')
-    const qCodeSnap = await productsRef.where('code', '==', decodedId).limit(1).get();
-    if (!qCodeSnap.empty) {
-      const firstDoc = qCodeSnap.docs[0];
-      return NextResponse.json({
-        success: true,
-        product: { id: firstDoc.id, ...firstDoc.data() }
-      });
-    }
-
-    // 3. Fallback: Try uppercase code
     const upperCode = decodedId.toUpperCase();
-    if (upperCode !== decodedId) {
-      const qUpperSnap = await productsRef.where('code', '==', upperCode).limit(1).get();
-      if (!qUpperSnap.empty) {
-        const firstDoc = qUpperSnap.docs[0];
-        return NextResponse.json({
+
+    // Single DB query instead of 3 sequential roundtrips
+    const product = await prisma.product.findFirst({
+      where: {
+        OR: [
+          { id: decodedId },
+          { code: decodedId },
+          ...(upperCode !== decodedId ? [{ code: upperCode }] : []),
+        ],
+      },
+    });
+
+    if (product) {
+      return NextResponse.json(
+        {
           success: true,
-          product: { id: firstDoc.id, ...firstDoc.data() }
-        });
-      }
+          product,
+        },
+        {
+          headers: {
+            'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+          },
+        }
+      );
     }
 
     return NextResponse.json(

@@ -1,26 +1,32 @@
 import { NextResponse } from 'next/server';
-import { getAdminDb } from '../../../lib/firebaseAdmin';
+import { prisma } from '../../../lib/prisma';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const adminDb = getAdminDb();
-    const settingsDoc = await adminDb.collection('settings').doc('global').get();
+    const settings = await prisma.setting.findUnique({ where: { id: 'global' } });
 
-    if (settingsDoc.exists) {
-      return NextResponse.json({
-        success: true,
-        settings: settingsDoc.data()
-      });
-    }
+    const payload = settings
+      ? {
+          success: true,
+          settings: {
+            categories: settings.categories,
+            priceRangePct: settings.priceRangePct,
+          },
+        }
+      : {
+          success: true,
+          settings: {
+            priceRangePct: 5,
+            categories: [],
+          },
+        };
 
-    return NextResponse.json({
-      success: true,
-      settings: {
-        priceRangePct: 5,
-        categories: []
-      }
+    return NextResponse.json(payload, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600',
+      },
     });
   } catch (error: any) {
     console.error('Error fetching public settings:', error);

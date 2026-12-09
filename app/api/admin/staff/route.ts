@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAdminAuth, getAdminDb } from '../../../lib/firebaseAdmin';
+import { getAdminAuth } from '../../../lib/firebaseAdmin';
+import { prisma } from '../../../lib/prisma';
+import { verifyAdminSessionToken } from '../../../lib/session';
 
 export const runtime = 'nodejs';
 
-// Verify the request is from an authenticated admin (check admin_session cookie)
+// Verify the request has a cryptographically signed admin_session cookie
 function isAdminRequest(request: NextRequest): boolean {
   const session = request.cookies.get('admin_session');
-  return !!session?.value;
+  return Boolean(verifyAdminSessionToken(session?.value));
 }
 
 // POST — Create a new staff member (salesman/admin)
@@ -17,7 +19,6 @@ export async function POST(request: NextRequest) {
 
   try {
     const adminAuth = getAdminAuth();
-    const adminDb = getAdminDb();
     const { name, email, password, role } = await request.json();
 
     if (!name || !email || !password || !role) {
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
       displayName: name,
     });
 
-    // Create Firestore user profile
+    // Create Supabase PostgreSQL user profile via Prisma
     const profile = {
       uid: userRecord.uid,
       email,
@@ -43,7 +44,11 @@ export async function POST(request: NextRequest) {
       registrationCompleted: true,
     };
 
-    await adminDb.collection('users').doc(userRecord.uid).set(profile);
+    await prisma.user.upsert({
+      where: { uid: userRecord.uid },
+      update: profile,
+      create: profile,
+    });
 
     return NextResponse.json({ success: true, user: profile });
   } catch (error: any) {
@@ -72,7 +77,6 @@ export async function PUT(request: NextRequest) {
 
   try {
     const adminAuth = getAdminAuth();
-    const adminDb = getAdminDb();
     const { uid, name, email, password, role } = await request.json();
 
     if (!uid) {
@@ -89,7 +93,7 @@ export async function PUT(request: NextRequest) {
       await adminAuth.updateUser(uid, authUpdate);
     }
 
-    // Update Firestore profile
+    // Update Supabase profile
     const profileUpdate: any = {};
     if (name) profileUpdate.name = name;
     if (email) profileUpdate.email = email;
@@ -97,7 +101,10 @@ export async function PUT(request: NextRequest) {
     if (role) profileUpdate.role = role;
 
     if (Object.keys(profileUpdate).length > 0) {
-      await adminDb.collection('users').doc(uid).update(profileUpdate);
+      await prisma.user.update({
+        where: { uid },
+        data: profileUpdate,
+      });
     }
 
     return NextResponse.json({ success: true });
@@ -123,7 +130,6 @@ export async function DELETE(request: NextRequest) {
 
   try {
     const adminAuth = getAdminAuth();
-    const adminDb = getAdminDb();
     const { uid } = await request.json();
 
     if (!uid) {
@@ -134,14 +140,14 @@ export async function DELETE(request: NextRequest) {
     try {
       await adminAuth.deleteUser(uid);
     } catch (authErr: any) {
-      // If user doesn't exist in Auth, continue to delete from Firestore
+      // If user doesn't exist in Auth, continue to delete from Supabase
       if (authErr.code !== 'auth/user-not-found') {
         throw authErr;
       }
     }
 
-    // Delete from Firestore
-    await adminDb.collection('users').doc(uid).delete();
+    // Delete from Supabase
+    await prisma.user.delete({ where: { uid } }).catch(() => {});
 
     return NextResponse.json({ success: true });
   } catch (error: any) {

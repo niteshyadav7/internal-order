@@ -1,39 +1,135 @@
-import { 
-  getFirestore, 
-  doc, 
-  setDoc, 
-  getDoc, 
-  updateDoc, 
-  collection, 
-  getDocs, 
-  query,
-  where,
-  addDoc,
-  deleteDoc,
-  deleteField,
-  onSnapshot,
-  orderBy,
-  limit,
-  startAfter,
-  QueryDocumentSnapshot,
-  DocumentData
-} from 'firebase/firestore';
-import { app } from './firebase';
+// Hybrid Architecture:
+// - Authentication stays on Firebase Auth (app/lib/firebase.ts)
+// - All database operations run against Supabase PostgreSQL via Prisma API routes (/api/db/*)
+import { auth } from './firebase';
 
-export const db = app ? getFirestore(app) : null;
+export const db = null; // Legacy export kept for compatibility (Firestore removed)
 
-// Strip undefined values recursively — Firestore rejects them
-function sanitizeForFirestore(obj: any): any {
-  if (Array.isArray(obj)) return obj.map(sanitizeForFirestore);
-  if (obj && typeof obj === 'object' && !(obj instanceof Date)) {
-    return Object.fromEntries(
-      Object.entries(obj)
-        .filter(([, v]) => v !== undefined)
-        .map(([k, v]) => [k, sanitizeForFirestore(v)])
+// Lightweight client-side pub/sub so mutations immediately refresh active subscriptions
+type ChannelName = 'users' | 'orders' | 'stock_alerts' | 'activity_logs' | 'roles';
+const listeners: Record<ChannelName, Set<() => void>> = {
+  users: new Set(),
+  orders: new Set(),
+  stock_alerts: new Set(),
+  activity_logs: new Set(),
+  roles: new Set(),
+};
+
+function notifyChannel(channel: ChannelName) {
+  if (typeof window === 'undefined') return;
+  listeners[channel].forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+function createPollingSubscription<T>(
+  channel: ChannelName,
+  fetcher: () => Promise<T>,
+  callback: (data: T) => void,
+  intervalMs: number = 10000
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  let active = true;
+  let inFlight = false;
+
+  const run = async () => {
+    if (!active || inFlight) return;
+    inFlight = true;
+    try {
+      const data = await fetcher();
+      if (active) callback(data);
+    } catch (err) {
+      console.warn(`Subscription refresh warning (${channel}):`, err);
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  // Immediate fetch
+  run();
+
+  // Instant refresh on local mutations
+  listeners[channel].add(run);
+
+  // Periodic background refresh ONLY when tab is visible and online
+  const timer = setInterval(() => {
+    const isVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (isVisible && isOnline) {
+      run();
+    }
+  }, intervalMs);
+
+  const onVisibility = () => {
+    if (document.visibilityState === 'visible') run();
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+
+  return () => {
+    active = false;
+    clearInterval(timer);
+    listeners[channel].delete(run);
+    document.removeEventListener('visibilitychange', onVisibility);
+  };
+}
+
+// Deduplicate simultaneous identical GET requests to cut Vercel function invocations
+const inflightGets = new Map<string, Promise<any>>();
+
+async function apiJson<T = any>(url: string, options?: RequestInit): Promise<T> {
+  const isGet = !options?.method || options.method.toUpperCase() === 'GET';
+  if (isGet && inflightGets.has(url)) {
+    return inflightGets.get(url) as Promise<T>;
+  }
+
+  const promise = (async () => {
+    const authHeaders: Record<string, string> = {};
+    if (typeof window !== 'undefined' && auth?.currentUser) {
+      try {
+        const token = await auth.currentUser.getIdToken();
+        if (token) authHeaders.Authorization = `Bearer ${token}`;
+      } catch {
+        // Ignore token fetch errors; admin_session cookie still works
+      }
+    }
+
+    const res = await fetch(url, {
+      ...options,
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders,
+        ...(options?.headers || {}),
+      },
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error || `Request failed (${res.status})`);
+    }
+    return json as T;
+  })();
+
+  if (isGet) {
+    inflightGets.set(url, promise);
+    // Use 2-arg .then() so cleanup never creates a detached unhandled rejection
+    promise.then(
+      () => {
+        inflightGets.delete(url);
+      },
+      () => {
+        inflightGets.delete(url);
+      }
     );
   }
-  return obj;
+
+  return promise;
 }
+
+// ─── USER PROFILES ──────────────────────────────────────────────────
 
 export interface UserProfile {
   uid: string;
@@ -45,241 +141,116 @@ export interface UserProfile {
   registrationCompleted?: boolean;
   requestedFirmName?: string;
   role?: 'client' | 'salesman' | 'admin' | 'sub-admin' | string;
-  plainPassword?: string;  // Only for staff accounts created directly by admin
+  plainPassword?: string;
   fcmTokens?: string[];
 }
 
-// Create or retrieve user profile in Firestore
 export async function getOrCreateUserProfile(
   uid: string,
   email: string,
   name: string
 ): Promise<UserProfile | null> {
-  if (!db) {
-    console.warn("Firestore is not initialized. Skipping profile query.");
-    return null;
-  }
-  
   try {
-    const userRef = doc(db, 'users', uid);
-    const userSnap = await getDoc(userRef);
-
-    if (userSnap.exists()) {
-      return userSnap.data() as UserProfile;
-    }
-
-    // Check if user was pre-registered by Admin using their email
-    const usersRef = collection(db, 'users');
-    const emailList = Array.from(new Set([email, email.toLowerCase(), email.toUpperCase()]));
-    const q = query(usersRef, where('email', 'in', emailList));
-    const querySnapshot = await getDocs(q);
-    let preRegisteredProfile: UserProfile | null = null;
-    let oldDocId = '';
-    
-    querySnapshot.forEach((doc) => {
-      const data = doc.data();
-      if (data.email && data.email.toLowerCase() === email.toLowerCase()) {
-        preRegisteredProfile = data as UserProfile;
-        oldDocId = doc.id;
-      }
+    const res = await apiJson<{ success: boolean; user: UserProfile | null }>('/api/db/users', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'getOrCreate', uid, email, name }),
     });
-
-    if (preRegisteredProfile) {
-      const profileData = preRegisteredProfile as UserProfile;
-      const mergedProfile: UserProfile = {
-        ...profileData,
-        uid,
-        registrationCompleted: profileData.registrationCompleted ?? false,
-        role: profileData.role || 'client'
-      };
-      await setDoc(userRef, mergedProfile);
-      
-      if (oldDocId !== uid) {
-        await deleteDoc(doc(db, 'users', oldDocId));
-      }
-      return mergedProfile;
-    }
-
-    const newProfile: UserProfile = {
-      uid,
-      email,
-      name: name || email.split('@')[0],
-      status: 'pending', // default status for any new signups
-      createdAt: new Date().toISOString(),
-      registrationCompleted: false,
-      role: 'client'
-    };
-
-    await setDoc(userRef, newProfile);
-    return newProfile;
+    notifyChannel('users');
+    return res.user || null;
   } catch (error) {
-    console.error("Error in getOrCreateUserProfile:", error);
+    console.error('Error in getOrCreateUserProfile:', error);
     return null;
   }
 }
 
-// Get user profile by UID
 export async function getUserProfile(uid: string): Promise<UserProfile | null> {
-  if (!db) return null;
   try {
-    const userRef = doc(db, 'users', uid);
-    const userSnap = await getDoc(userRef);
-    return userSnap.exists() ? (userSnap.data() as UserProfile) : null;
+    const res = await apiJson<{ success: boolean; user: UserProfile | null }>(
+      `/api/db/users?uid=${encodeURIComponent(uid)}`
+    );
+    return res.user || null;
   } catch (error) {
-    console.error("Error in getUserProfile:", error);
+    console.error('Error in getUserProfile:', error);
     return null;
   }
 }
 
-// Sync and approve admin profile in Firestore under their real Auth UID
 export async function syncAdminProfile(uid: string, email: string): Promise<void> {
-  if (!db) return;
   try {
-    const userRef = doc(db, 'users', uid);
-    const userSnap = await getDoc(userRef);
-    if (!userSnap.exists() || userSnap.data()?.status !== 'approved') {
-      console.log("Syncing admin profile in Firestore under UID:", uid);
-      await setDoc(userRef, {
-        uid,
-        email,
-        name: 'System Admin',
-        status: 'approved',
-        createdAt: new Date().toISOString(),
-        registrationCompleted: true,
-        role: 'admin'
-      }, { merge: true });
-    }
+    await apiJson('/api/db/users', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'syncAdmin', uid, email }),
+    });
+    notifyChannel('users');
   } catch (error) {
-    console.error("Error in syncAdminProfile:", error);
+    console.error('Error in syncAdminProfile:', error);
   }
 }
 
-// Update user profile approval status
 export async function updateUserProfileStatus(
   uid: string,
   status: 'pending' | 'approved' | 'rejected'
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const userRef = doc(db, 'users', uid);
-    await updateDoc(userRef, { status });
-  } catch (error) {
-    console.error("Error in updateUserProfileStatus:", error);
-    throw error;
-  }
+  await apiJson('/api/db/users', {
+    method: 'PATCH',
+    body: JSON.stringify({ uid, details: { status } }),
+  });
+  notifyChannel('users');
 }
 
-// Update user profile details (Admin)
 export async function updateUserProfile(
   uid: string,
   details: Partial<Omit<UserProfile, 'uid' | 'createdAt'>>
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const userRef = doc(db, 'users', uid);
-    await updateDoc(userRef, details);
-  } catch (error) {
-    console.error("Error in updateUserProfile:", error);
-    throw error;
-  }
+  await apiJson('/api/db/users', {
+    method: 'PATCH',
+    body: JSON.stringify({ uid, details }),
+  });
+  notifyChannel('users');
 }
 
-// Delete user profile (Admin)
 export async function deleteUserProfile(uid: string): Promise<void> {
-  if (!db) return;
-  try {
-    const userRef = doc(db, 'users', uid);
-    await deleteDoc(userRef);
-  } catch (error) {
-    console.error("Error in deleteUserProfile:", error);
-    throw error;
-  }
+  await apiJson(`/api/db/users?uid=${encodeURIComponent(uid)}`, {
+    method: 'DELETE',
+  });
+  notifyChannel('users');
 }
 
-// Get all user profiles (for Admin view)
 export async function getAllUserProfiles(): Promise<UserProfile[]> {
-  if (!db) return [];
   try {
-    const usersRef = collection(db, 'users');
-    const q = query(usersRef);
-    const querySnapshot = await getDocs(q);
-    const users: UserProfile[] = [];
-    querySnapshot.forEach((doc) => {
-      users.push(doc.data() as UserProfile);
-    });
-    // Sort by join date descending
-    return users.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const res = await apiJson<{ success: boolean; users: UserProfile[] }>('/api/db/users');
+    return res.users || [];
   } catch (error) {
-    console.error("Error in getAllUserProfiles:", error);
+    console.error('Error in getAllUserProfiles:', error);
     return [];
   }
 }
 
-// Subscribe to all user profiles in real-time (for Admin view)
 export function subscribeToUserProfiles(callback: (users: UserProfile[]) => void): () => void {
-  if (!db) return () => {};
-  try {
-    const usersRef = collection(db, 'users');
-    const q = query(usersRef);
-    const unsubscribe = onSnapshot(q, (querySnapshot) => {
-      const users: UserProfile[] = [];
-      querySnapshot.forEach((doc) => {
-        users.push(doc.data() as UserProfile);
-      });
-      // Sort by join date descending
-      users.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      callback(users);
-    }, (error) => {
-      console.error("Error subscribing to user profiles:", error);
-    });
-    return unsubscribe;
-  } catch (error) {
-    console.error("Failed to setup real-time subscription:", error);
-    return () => {};
-  }
+  return createPollingSubscription('users', getAllUserProfiles, callback, 60000);
 }
 
-// Subscribe to all orders in real-time (for Admin view)
 export function subscribeToOrders(callback: (orders: Order[]) => void): () => void {
-  if (!db) return () => {};
-  try {
-    const ordersRef = collection(db, 'orders');
-    const q = query(ordersRef);
-    const unsubscribe = onSnapshot(q, (querySnapshot) => {
-      const orders: Order[] = [];
-      querySnapshot.forEach((doc) => {
-        orders.push({ id: doc.id, ...doc.data() } as Order);
-      });
-      // Sort by creation date descending
-      orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      callback(orders);
-    }, (error) => {
-      console.error("Error subscribing to orders:", error);
-    });
-    return unsubscribe;
-  } catch (error) {
-    console.error("Failed to setup real-time orders subscription:", error);
-    return () => {};
-  }
+  return createPollingSubscription('orders', getOrders, callback, 30000);
 }
 
-// Product Image Entry
+// ─── PRODUCTS ───────────────────────────────────────────────────────
+
 export interface ProductImage {
-  url: string;       // base64 data URL or http URL
-  label: string;     // Auto-generated: "Image 1", "Image 2", etc.
+  url: string;
+  label: string;
 }
 
-// Product Variant/Model Option
 export interface ProductVariant {
-  id: string;        // auto-generated unique ID
-  name: string;      // e.g. "Red", "128GB", "Model-A", "C503-2"
-  imageIndex: number; // which image from images[] to show for this variant
-  location?: string; // Location No (Rack/Shelf/Bin/Folder)
-  designNo?: string; // Design No / Code
-  inStock?: boolean; // Stock availability for this specific design (default true)
-  isAbandoned?: boolean;     // Soft-archive flag: out of stock/abandoned designs preserved in DB
-  abandonedAt?: string;     // ISO timestamp when marked abandoned
-  abandonedReason?: string; // Optional reason (e.g. 'salesman_unfound', 'bulk_out_of_stock', 'admin_archive')
+  id: string;
+  name: string;
+  imageIndex: number;
+  location?: string;
+  designNo?: string;
+  inStock?: boolean;
+  isAbandoned?: boolean;
+  abandonedAt?: string;
+  abandonedReason?: string;
 }
 
 export type ProductApprovalStatus = 'approved' | 'pending_review' | 'changes_requested' | 'draft';
@@ -301,7 +272,6 @@ export interface UserAuditRef {
   at: string;
 }
 
-// Product Interface
 export interface Product {
   id?: string;
   nameEn: string;
@@ -316,25 +286,24 @@ export interface Product {
   inStock?: boolean;
   code?: string;
   design?: string;
-  location?: string;             // Product Location No (Rack/Shelf/Bin)
-  brand?: string;                // Brand Name
-  images?: ProductImage[];      // Multiple product images
-  variants?: ProductVariant[];  // Model/variant options
-  priceRangePct?: number;       // Custom product price variance % override
-  minPrice?: number;            // Custom product minimum price override
-  maxPrice?: number;            // Custom product maximum price override
-  isAbandoned?: boolean;        // Soft-archive flag: out of stock/abandoned products preserved in DB
-  abandonedAt?: string;        // ISO timestamp when marked abandoned
-  abandonedReason?: string;    // Reason for archiving
-  approvalStatus?: ProductApprovalStatus; // Default: 'approved' for live catalog
-  createdBy?: UserAuditRef;    // Creator details
-  lastModifiedBy?: UserAuditRef; // Last editor/fixer details
-  approvedBy?: UserAuditRef;   // Final approver details
-  approvalHistory?: ProductApprovalRecord[]; // Audit trail
-  reviewNotes?: string;        // Feedback or fix details
+  location?: string;
+  brand?: string;
+  images?: ProductImage[];
+  variants?: ProductVariant[];
+  priceRangePct?: number;
+  minPrice?: number;
+  maxPrice?: number;
+  isAbandoned?: boolean;
+  abandonedAt?: string;
+  abandonedReason?: string;
+  approvalStatus?: ProductApprovalStatus;
+  createdBy?: UserAuditRef;
+  lastModifiedBy?: UserAuditRef;
+  approvedBy?: UserAuditRef;
+  approvalHistory?: ProductApprovalRecord[];
+  reviewNotes?: string;
 }
 
-// Order Item Interface
 export interface OrderItem {
   productId: string;
   nameEn: string;
@@ -344,21 +313,20 @@ export interface OrderItem {
   quantity: number;
   code?: string;
   design?: string;
-  location?: string;             // Location No
-  designNo?: string;             // Variant Design No
-  brand?: string;                // Brand Name
-  selectedVariant?: string;     // Variant name chosen by user
-  selectedImageUrl?: string;    // Image URL of selected variant (for PDF)
-  priceRangePct?: number;       // Snapshot of custom price variance % override
-  minPrice?: number;            // Snapshot of custom min price override
-  maxPrice?: number;            // Snapshot of custom max price override
-  prepStatus?: 'found' | 'hold' | 'not_found'; // Salesman packing status
-  pickedByUid?: string;         // Salesman UID who picked/marked this item
-  pickedByName?: string;        // Salesman Name who picked/marked this item
-  pickedAt?: string;            // Timestamp when item status was updated
+  location?: string;
+  designNo?: string;
+  brand?: string;
+  selectedVariant?: string;
+  selectedImageUrl?: string;
+  priceRangePct?: number;
+  minPrice?: number;
+  maxPrice?: number;
+  prepStatus?: 'found' | 'hold' | 'not_found';
+  pickedByUid?: string;
+  pickedByName?: string;
+  pickedAt?: string;
 }
 
-// Helper to format price range (protects from changing daily rate issues)
 export function getPriceRange(price: number, pct: number = 5, minPrice?: number, maxPrice?: number): string {
   if (!price || price <= 0) return 'N/A';
   if (minPrice !== undefined && maxPrice !== undefined && minPrice !== null && maxPrice !== null && minPrice > 0 && maxPrice > 0) {
@@ -389,7 +357,6 @@ export interface OrderCollaborator {
   joinedAt: string;
 }
 
-// Order Interface
 export interface Order {
   id?: string;
   userUid: string;
@@ -408,86 +375,61 @@ export interface Order {
   collaborators?: OrderCollaborator[];
 }
 
-// Fetch all products from Firestore
 export async function getProducts(): Promise<Product[]> {
-  if (db) {
-    try {
-      const productsRef = collection(db, 'products');
-      const q = query(productsRef);
-      const querySnapshot = await getDocs(q);
-      const products: Product[] = [];
-      querySnapshot.forEach((doc) => {
-        products.push({ id: doc.id, ...doc.data() } as Product);
-      });
-      // Sort by creation date descending
-      if (products.length > 0) {
-        return products.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      }
-    } catch (error) {
-      console.warn("Client Firestore getProducts blocked or failed, attempting public API fallback:", error);
-    }
-  }
-
-  // Fallback to public products endpoint for guests / unauthenticated visitors
-  if (typeof window !== 'undefined') {
-    try {
-      const res = await fetch('/api/products/public');
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && Array.isArray(json.products)) {
-          return json.products as Product[];
+  try {
+    const res = await apiJson<{ success: boolean; products: Product[] }>('/api/db/products');
+    return res.products || [];
+  } catch (error) {
+    console.warn('getProducts failed, attempting public API fallback:', error);
+    if (typeof window !== 'undefined') {
+      try {
+        const res = await fetch('/api/products/public');
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.products)) {
+            return json.products as Product[];
+          }
         }
+      } catch (apiErr) {
+        console.error('Public products fetch failed:', apiErr);
       }
-    } catch (apiErr) {
-      console.error("Public products fetch failed:", apiErr);
     }
+    return [];
   }
-
-  return [];
 }
 
 export interface PaginatedProductsResult {
   products: Product[];
-  lastVisible: QueryDocumentSnapshot<DocumentData> | null;
+  lastVisible: string | null;
   hasMore: boolean;
 }
 
-// Fetch products from Firestore paginated in batches
 export async function getProductsPaginated(
-  lastVisibleDoc: QueryDocumentSnapshot<DocumentData> | null = null,
+  lastVisibleCursor: string | null = null,
   batchSize: number = 15
 ): Promise<PaginatedProductsResult> {
-  if (!db) return { products: [], lastVisible: null, hasMore: false };
   try {
-    const productsRef = collection(db, 'products');
-    let q;
-    if (lastVisibleDoc) {
-      q = query(
-        productsRef,
-        orderBy('createdAt', 'desc'),
-        startAfter(lastVisibleDoc),
-        limit(batchSize)
-      );
-    } else {
-      q = query(
-        productsRef,
-        orderBy('createdAt', 'desc'),
-        limit(batchSize)
-      );
-    }
-    const querySnapshot = await getDocs(q);
-    const products: Product[] = [];
-    querySnapshot.forEach((doc) => {
-      products.push({ id: doc.id, ...doc.data() } as Product);
+    const params = new URLSearchParams({
+      paginated: 'true',
+      batchSize: String(batchSize),
     });
+    if (lastVisibleCursor) {
+      params.set('cursor', lastVisibleCursor);
+    }
+    const res = await apiJson<{
+      success: boolean;
+      products: Product[];
+      lastVisible: string | null;
+      hasMore: boolean;
+    }>(`/api/db/products?${params.toString()}`);
 
-    const lastVisible = querySnapshot.docs[querySnapshot.docs.length - 1] || null;
-    const hasMore = querySnapshot.docs.length === batchSize;
-
-    return { products, lastVisible, hasMore };
+    return {
+      products: res.products || [],
+      lastVisible: res.lastVisible ?? null,
+      hasMore: Boolean(res.hasMore),
+    };
   } catch (error) {
-    console.warn("Error in getProductsPaginated, attempting public API fallback:", error);
-    // If client pagination fails due to auth, fetch public catalog
+    console.warn('Error in getProductsPaginated, attempting public API fallback:', error);
     if (typeof window !== 'undefined') {
       try {
         const res = await fetch('/api/products/public');
@@ -497,49 +439,23 @@ export async function getProductsPaginated(
             return { products: json.products as Product[], lastVisible: null, hasMore: false };
           }
         }
-      } catch (e) {}
+      } catch {}
     }
     return { products: [], lastVisible: null, hasMore: false };
   }
 }
 
-// Fetch a single product by Firestore Document ID or Product Code fallback
 export async function getProductById(id: string): Promise<Product | null> {
   if (!id) return null;
-  if (db) {
-    try {
-      // 1. Try fetching by Firestore Document ID
-      const docRef = doc(db, 'products', id);
-      const docSnap = await getDoc(docRef);
-      if (docSnap.exists()) {
-        return { id: docSnap.id, ...docSnap.data() } as Product;
-      }
-
-      // 2. Fallback: Search by exact product code (e.g. 'C503')
-      const productsRef = collection(db, 'products');
-      const qCode = query(productsRef, where('code', '==', id), limit(1));
-      const codeSnap = await getDocs(qCode);
-      if (!codeSnap.empty) {
-        const firstDoc = codeSnap.docs[0];
-        return { id: firstDoc.id, ...firstDoc.data() } as Product;
-      }
-
-      // 3. Fallback: Try uppercase code
-      const upperId = id.toUpperCase();
-      if (upperId !== id) {
-        const qUpper = query(productsRef, where('code', '==', upperId), limit(1));
-        const upperSnap = await getDocs(qUpper);
-        if (!upperSnap.empty) {
-          const firstDoc = upperSnap.docs[0];
-          return { id: firstDoc.id, ...firstDoc.data() } as Product;
-        }
-      }
-    } catch (error) {
-      console.warn("Client Firestore getProductById failed or permission denied, falling back to public API:", error);
-    }
+  try {
+    const res = await apiJson<{ success: boolean; product: Product | null }>(
+      `/api/db/products?id=${encodeURIComponent(id)}`
+    );
+    if (res.product) return res.product;
+  } catch (error) {
+    console.warn('getProductById failed, falling back to public API:', error);
   }
 
-  // 4. Reliable Public API Fallback (Works for logged out users, guest links, incognito windows)
   if (typeof window !== 'undefined') {
     try {
       const res = await fetch(`/api/product/${encodeURIComponent(id)}`);
@@ -550,273 +466,98 @@ export async function getProductById(id: string): Promise<Product | null> {
         }
       }
     } catch (apiErr) {
-      console.error("Public API getProductById fetch failed:", apiErr);
+      console.error('Public API getProductById fetch failed:', apiErr);
     }
   }
-
   return null;
 }
 
-// Add a new product (Admin)
 export async function createProduct(product: Omit<Product, 'id' | 'createdAt'>): Promise<Product | null> {
-  if (!db) return null;
-  try {
-    const productsRef = collection(db, 'products');
-    const newProduct = sanitizeForFirestore({
-      inStock: true,
-      approvalStatus: product.approvalStatus || 'pending_review',
-      ...product,
-      createdAt: new Date().toISOString()
-    });
-    const docRef = await addDoc(productsRef, newProduct);
-    return { id: docRef.id, ...newProduct };
-  } catch (error) {
-    console.error("Error in createProduct:", error);
-    throw error;
-  }
+  const res = await apiJson<{ success: boolean; product: Product }>('/api/db/products', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'create', product }),
+  });
+  return res.product || null;
 }
 
-// Update product details (Admin)
 export async function updateProduct(
   id: string,
   details: Partial<Omit<Product, 'id' | 'createdAt'>>
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const productRef = doc(db, 'products', id);
-    await updateDoc(productRef, sanitizeForFirestore(details));
-  } catch (error) {
-    console.error("Error in updateProduct:", error);
-    throw error;
-  }
+  await apiJson('/api/db/products', {
+    method: 'PATCH',
+    body: JSON.stringify({ id, details }),
+  });
 }
 
-// Delete product (Admin) - permanent deletion
 export async function deleteProduct(id: string): Promise<void> {
-  if (!db) return;
-  try {
-    const productRef = doc(db, 'products', id);
-    await deleteDoc(productRef);
-  } catch (error) {
-    console.error("Error in deleteProduct:", error);
-    throw error;
-  }
+  await apiJson(`/api/db/products?id=${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
 }
 
-// Soft-Archive Product to Abandoned (No database deletion)
 export async function abandonProduct(id: string, reason = 'out_of_stock'): Promise<void> {
-  if (!db) return;
-  try {
-    const productRef = doc(db, 'products', id);
-    await updateDoc(productRef, {
-      isAbandoned: true,
-      inStock: false,
-      abandonedAt: new Date().toISOString(),
-      abandonedReason: reason
-    });
-  } catch (error) {
-    console.error("Error in abandonProduct:", error);
-    throw error;
-  }
+  await apiJson('/api/db/products', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'abandon', id, reason }),
+  });
 }
 
-// Restore Product from Abandoned back to Active
 export async function restoreProduct(id: string): Promise<void> {
-  if (!db) return;
-  try {
-    const productRef = doc(db, 'products', id);
-    await updateDoc(productRef, {
-      isAbandoned: false,
-      inStock: true,
-      abandonedAt: deleteField(),
-      abandonedReason: deleteField()
-    });
-  } catch (error) {
-    console.error("Error in restoreProduct:", error);
-    throw error;
-  }
+  await apiJson('/api/db/products', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'restore', id }),
+  });
 }
 
-// Soft-Archive Specific Variant/Design to Abandoned (No database deletion)
 export async function abandonVariant(
   productId: string,
   variantIndexOrDesign: number | string,
   currentVariants?: ProductVariant[],
   reason = 'out_of_stock'
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const productRef = doc(db, 'products', productId);
-    let variants = currentVariants;
-    if (!variants) {
-      const snap = await getDoc(productRef);
-      variants = snap.exists() ? (snap.data()?.variants || []) : [];
-    }
-
-    const updatedVariants = (variants || []).map((v, idx) => {
-      const isMatch = typeof variantIndexOrDesign === 'number' 
-        ? idx === variantIndexOrDesign
-        : (v.designNo?.toLowerCase() === variantIndexOrDesign.toLowerCase() || v.name?.toLowerCase() === variantIndexOrDesign.toLowerCase());
-      if (isMatch) {
-        return {
-          ...v,
-          isAbandoned: true,
-          inStock: false,
-          abandonedAt: new Date().toISOString(),
-          abandonedReason: reason
-        };
-      }
-      return v;
-    });
-
-    const allVariantsAbandoned = updatedVariants.length > 0 && updatedVariants.every(v => v.isAbandoned || v.inStock === false);
-    await updateDoc(productRef, {
-      variants: updatedVariants,
-      ...(allVariantsAbandoned ? { inStock: false, isAbandoned: true, abandonedAt: new Date().toISOString() } : {})
-    });
-  } catch (error) {
-    console.error("Error in abandonVariant:", error);
-    throw error;
-  }
+  await apiJson('/api/db/products', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'abandonVariant', productId, variantIndexOrDesign, currentVariants, reason }),
+  });
 }
 
-// Restore Specific Variant/Design from Abandoned back to Active
 export async function restoreVariant(
   productId: string,
   variantIndexOrDesign: number | string,
   currentVariants?: ProductVariant[]
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const productRef = doc(db, 'products', productId);
-    let variants = currentVariants;
-    if (!variants) {
-      const snap = await getDoc(productRef);
-      variants = snap.exists() ? (snap.data()?.variants || []) : [];
-    }
-
-    const updatedVariants = (variants || []).map((v, idx) => {
-      const isMatch = typeof variantIndexOrDesign === 'number'
-        ? idx === variantIndexOrDesign
-        : (v.designNo?.toLowerCase() === variantIndexOrDesign.toLowerCase() || v.name?.toLowerCase() === variantIndexOrDesign.toLowerCase());
-      if (isMatch) {
-        return {
-          ...v,
-          isAbandoned: false,
-          inStock: true,
-          abandonedAt: undefined,
-          abandonedReason: undefined
-        };
-      }
-      return v;
-    });
-
-    await updateDoc(productRef, {
-      variants: updatedVariants,
-      inStock: true,
-      isAbandoned: false
-    });
-  } catch (error) {
-    console.error("Error in restoreVariant:", error);
-    throw error;
-  }
+  await apiJson('/api/db/products', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'restoreVariant', productId, variantIndexOrDesign, currentVariants }),
+  });
 }
 
 // ─── 2-PERSON MAKER-CHECKER PRODUCT APPROVAL WORKFLOW ──────────────
 
-// Approve Product (Maker-Checker 2-Person Verification or Super Admin Direct)
 export async function approveProduct(
   productId: string,
   reviewer: { uid: string; name: string; email: string },
   note: string = 'Approved for live catalog',
   isDirectSuperAdmin: boolean = false
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const productRef = doc(db, 'products', productId);
-    const snap = await getDoc(productRef);
-    if (!snap.exists()) throw new Error('Product not found in database');
-    const data = snap.data() as Product;
-
-    // Maker-Checker policy enforcement:
-    // A staff member cannot approve a product they created or last modified (unless Super Admin)
-    if (!isDirectSuperAdmin) {
-      const lastAuthorUid = data.lastModifiedBy?.uid || data.createdBy?.uid;
-      if (lastAuthorUid && lastAuthorUid === reviewer.uid) {
-        throw new Error('Maker-Checker Policy: You cannot approve a product you created or last modified. A second reviewer must sign off.');
-      }
-    }
-
-    const newRecord: ProductApprovalRecord = {
-      action: isDirectSuperAdmin ? 'DIRECT_PUBLISHED' : 'APPROVED',
-      userUid: reviewer.uid,
-      userName: reviewer.name,
-      userEmail: reviewer.email,
-      timestamp: new Date().toISOString(),
-      note
-    };
-
-    const currentHistory = Array.isArray(data.approvalHistory) ? data.approvalHistory : [];
-
-    await updateDoc(productRef, {
-      approvalStatus: 'approved',
-      approvedBy: {
-        uid: reviewer.uid,
-        name: reviewer.name,
-        email: reviewer.email,
-        at: new Date().toISOString()
-      },
-      approvalHistory: [...currentHistory, newRecord],
-      reviewNotes: deleteField()
-    });
-  } catch (error) {
-    console.error("Error in approveProduct:", error);
-    throw error;
-  }
+  await apiJson('/api/db/products', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'approve', productId, reviewer, note, isDirectSuperAdmin }),
+  });
 }
 
-// Request Changes or Report Bug on Product
 export async function requestChangesOnProduct(
   productId: string,
   reviewer: { uid: string; name: string; email: string },
   reviewNotes: string
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const productRef = doc(db, 'products', productId);
-    const snap = await getDoc(productRef);
-    if (!snap.exists()) throw new Error('Product not found in database');
-    const data = snap.data() as Product;
-
-    const newRecord: ProductApprovalRecord = {
-      action: 'CHANGES_REQUESTED',
-      userUid: reviewer.uid,
-      userName: reviewer.name,
-      userEmail: reviewer.email,
-      timestamp: new Date().toISOString(),
-      note: reviewNotes
-    };
-
-    const currentHistory = Array.isArray(data.approvalHistory) ? data.approvalHistory : [];
-
-    await updateDoc(productRef, {
-      approvalStatus: 'changes_requested',
-      lastModifiedBy: {
-        uid: reviewer.uid,
-        name: reviewer.name,
-        email: reviewer.email,
-        at: new Date().toISOString()
-      },
-      reviewNotes,
-      approvalHistory: [...currentHistory, newRecord]
-    });
-  } catch (error) {
-    console.error("Error in requestChangesOnProduct:", error);
-    throw error;
-  }
+  await apiJson('/api/db/products', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'requestChanges', productId, reviewer, reviewNotes }),
+  });
 }
 
-// Update Product with Modification Tracking for Approval
 export async function updateProductWithApproval(
   productId: string,
   details: Partial<Omit<Product, 'id' | 'createdAt'>>,
@@ -824,187 +565,181 @@ export async function updateProductWithApproval(
   isDirectSuperAdmin: boolean = false,
   modificationNote?: string
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const productRef = doc(db, 'products', productId);
-    const snap = await getDoc(productRef);
-    if (!snap.exists()) throw new Error('Product not found');
-    const existing = snap.data() as Product;
-
-    const newRecord: ProductApprovalRecord = {
-      action: isDirectSuperAdmin ? 'DIRECT_PUBLISHED' : 'EDITED',
-      userUid: modifier.uid,
-      userName: modifier.name,
-      userEmail: modifier.email,
-      timestamp: new Date().toISOString(),
-      note: modificationNote || 'Product details updated'
-    };
-
-    const currentHistory = Array.isArray(existing.approvalHistory) ? existing.approvalHistory : [];
-
-    const updatePayload: any = {
-      ...sanitizeForFirestore(details),
-      lastModifiedBy: {
-        uid: modifier.uid,
-        name: modifier.name,
-        email: modifier.email,
-        at: new Date().toISOString()
-      },
-      approvalHistory: [...currentHistory, newRecord]
-    };
-
-    if (isDirectSuperAdmin) {
-      updatePayload.approvalStatus = 'approved';
-      updatePayload.approvedBy = {
-        uid: modifier.uid,
-        name: modifier.name,
-        email: modifier.email,
-        at: new Date().toISOString()
-      };
-      updatePayload.reviewNotes = deleteField();
-    } else {
-      // Non-superadmin edit puts it back to pending review so 2nd person must re-verify
-      updatePayload.approvalStatus = 'pending_review';
-    }
-
-    await updateDoc(productRef, updatePayload);
-  } catch (error) {
-    console.error("Error in updateProductWithApproval:", error);
-    throw error;
-  }
+  await apiJson('/api/db/products', {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'updateWithApproval',
+      productId,
+      details,
+      modifier,
+      isDirectSuperAdmin,
+      modificationNote,
+    }),
+  });
 }
 
-// Batch Approve Products (Checker Multi-Item Approval with Self-Approval Guard)
 export async function batchApproveProducts(
   productIds: string[],
   reviewer: { uid: string; name: string; email: string },
   note: string = 'Batch approved by second reviewer'
 ): Promise<{ approvedCount: number; skippedCount: number; errors: string[] }> {
-  if (!db || productIds.length === 0) return { approvedCount: 0, skippedCount: 0, errors: [] };
-  let approvedCount = 0;
-  let skippedCount = 0;
-  const errors: string[] = [];
-
-  for (const pid of productIds) {
-    try {
-      const productRef = doc(db, 'products', pid);
-      const snap = await getDoc(productRef);
-      if (!snap.exists()) continue;
-      const data = snap.data() as Product;
-
-      // Maker-Checker: Uploader/Modifier cannot approve their own item
-      const lastAuthorUid = data.lastModifiedBy?.uid || data.createdBy?.uid;
-      if (lastAuthorUid && lastAuthorUid === reviewer.uid) {
-        skippedCount++;
-        errors.push(`"${data.nameEn}": Self-approval restricted (you uploaded or modified this item).`);
-        continue;
-      }
-
-      const newRecord: ProductApprovalRecord = {
-        action: 'APPROVED',
-        userUid: reviewer.uid,
-        userName: reviewer.name,
-        userEmail: reviewer.email,
-        timestamp: new Date().toISOString(),
-        note
-      };
-
-      const currentHistory = Array.isArray(data.approvalHistory) ? data.approvalHistory : [];
-
-      await updateDoc(productRef, {
-        approvalStatus: 'approved',
-        approvedBy: {
-          uid: reviewer.uid,
-          name: reviewer.name,
-          email: reviewer.email,
-          at: new Date().toISOString()
-        },
-        approvalHistory: [...currentHistory, newRecord],
-        reviewNotes: deleteField()
-      });
-      approvedCount++;
-    } catch (err: any) {
-      errors.push(`Error approving product ${pid}: ${err.message || String(err)}`);
-    }
-  }
-
-  return { approvedCount, skippedCount, errors };
+  if (productIds.length === 0) return { approvedCount: 0, skippedCount: 0, errors: [] };
+  const res = await apiJson<{
+    success: boolean;
+    approvedCount: number;
+    skippedCount: number;
+    errors: string[];
+  }>('/api/db/products', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'batchApprove', productIds, reviewer, note }),
+  });
+  return {
+    approvedCount: res.approvedCount || 0,
+    skippedCount: res.skippedCount || 0,
+    errors: res.errors || [],
+  };
 }
 
+// ─── ORDERS ─────────────────────────────────────────────────────────
 
-
-// Create a new order (User)
 export async function createOrder(order: Omit<Order, 'id' | 'createdAt' | 'status'>): Promise<Order | null> {
-  if (!db) return null;
   try {
-    const ordersRef = collection(db, 'orders');
-    const newOrder = sanitizeForFirestore({
-      ...order,
-      status: 'pending' as const,
-      createdAt: new Date().toISOString()
+    const res = await apiJson<{ success: boolean; order: Order }>('/api/db/orders', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'create', order }),
     });
-    const docRef = await addDoc(ordersRef, newOrder);
-    const createdOrder = { id: docRef.id, ...newOrder };
+    const createdOrder = res.order;
+    notifyChannel('orders');
 
-    // Send email notification alert (fire-and-forget style to avoid blocking the user)
+    // Send email & push notification alert (fire-and-forget, authenticated)
     try {
       const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-      fetch('/api/send-email', {
+      apiJson('/api/send-email', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          order: createdOrder,
-          origin
-        })
-      }).catch(err => console.error("Email notification dispatch failed:", err));
+        body: JSON.stringify({ order: createdOrder, origin }),
+      }).catch((err) => console.error('Email notification dispatch failed:', err));
     } catch (e) {
-      console.error("Email notification fetch call failed:", e);
+      console.error('Email notification fetch call failed:', e);
     }
 
     return createdOrder;
   } catch (error) {
-    console.error("Error in createOrder:", error);
+    console.error('Error in createOrder:', error);
     return null;
   }
 }
 
-// Fetch all orders (Admin)
 export async function getOrders(): Promise<Order[]> {
-  if (!db) return [];
   try {
-    const ordersRef = collection(db, 'orders');
-    const q = query(ordersRef);
-    const querySnapshot = await getDocs(q);
-    const orders: Order[] = [];
-    querySnapshot.forEach((doc) => {
-      orders.push({ id: doc.id, ...doc.data() } as Order);
-    });
-    // Sort by creation date descending (latest orders first)
-    return orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const res = await apiJson<{ success: boolean; orders: Order[] }>('/api/db/orders');
+    return res.orders || [];
   } catch (error) {
-    console.error("Error in getOrders:", error);
+    console.error('Error in getOrders:', error);
     return [];
   }
 }
 
-// Update order status (Admin)
 export async function updateOrderStatus(
   orderId: string,
   status: 'pending' | 'processing' | 'completed' | 'cancelled'
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const orderRef = doc(db, 'orders', orderId);
-    await updateDoc(orderRef, { status });
-  } catch (error) {
-    console.error("Error in updateOrderStatus:", error);
-    throw error;
-  }
+  await apiJson('/api/db/orders', {
+    method: 'PATCH',
+    body: JSON.stringify({ id: orderId, details: { status } }),
+  });
+  notifyChannel('orders');
 }
 
-// Profile Field Interface
+export async function updateOrder(
+  id: string,
+  details: Partial<Omit<Order, 'id' | 'createdAt'>>
+): Promise<void> {
+  await apiJson('/api/db/orders', {
+    method: 'PATCH',
+    body: JSON.stringify({ id, details }),
+  });
+  notifyChannel('orders');
+}
+
+export async function deleteOrder(id: string): Promise<void> {
+  await apiJson(`/api/db/orders?id=${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  notifyChannel('orders');
+}
+
+export async function claimOrder(
+  orderId: string,
+  salesmanUid: string,
+  salesmanName: string
+): Promise<void> {
+  await apiJson('/api/db/orders', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'claim', orderId, salesmanUid, salesmanName }),
+  });
+  notifyChannel('orders');
+}
+
+export async function completeOrder(orderId: string): Promise<void> {
+  await apiJson('/api/db/orders', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'complete', orderId }),
+  });
+  notifyChannel('orders');
+}
+
+export async function releaseOrder(orderId: string): Promise<void> {
+  await apiJson('/api/db/orders', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'release', orderId }),
+  });
+  notifyChannel('orders');
+}
+
+export async function joinOrder(
+  orderId: string,
+  salesmanUid: string,
+  salesmanName: string
+): Promise<void> {
+  await apiJson('/api/db/orders', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'join', orderId, salesmanUid, salesmanName }),
+  });
+  notifyChannel('orders');
+}
+
+export async function leaveOrder(orderId: string, salesmanUid: string): Promise<void> {
+  await apiJson('/api/db/orders', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'leave', orderId, salesmanUid }),
+  });
+  notifyChannel('orders');
+}
+
+export async function updateOrderItemPrep(
+  orderId: string,
+  itemIndex: number,
+  prepStatus: 'found' | 'hold' | 'not_found',
+  salesmanUid: string,
+  salesmanName: string
+): Promise<void> {
+  await apiJson('/api/db/orders', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'updateItemPrep', orderId, itemIndex, prepStatus, salesmanUid, salesmanName }),
+  });
+  notifyChannel('orders');
+}
+
+export async function addSalesmanNote(orderId: string, note: string): Promise<void> {
+  await apiJson('/api/db/orders', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'addSalesmanNote', orderId, note }),
+  });
+  notifyChannel('orders');
+}
+
+// ─── PROFILE FIELDS ─────────────────────────────────────────────────
+
 export interface ProfileField {
   id?: string;
   labelEn: string;
@@ -1014,329 +749,85 @@ export interface ProfileField {
   createdAt: string;
 }
 
-// Fetch all custom profile fields defined by Admin
 export async function getProfileFields(): Promise<ProfileField[]> {
-  if (!db) return [];
   try {
-    const fieldsRef = collection(db, 'profile_fields');
-    const q = query(fieldsRef);
-    const querySnapshot = await getDocs(q);
-    const fields: ProfileField[] = [];
-    querySnapshot.forEach((doc) => {
-      fields.push({ id: doc.id, ...doc.data() } as ProfileField);
-    });
-    
-    // Seed default fields only once using a metadata initialization flag
-    const initRef = doc(db, 'metadata', 'fields_init');
-    const initSnap = await getDoc(initRef);
-    if (!initSnap.exists()) {
-      const defaultField = { labelEn: "Firm Name", labelHi: "फर्म का नाम", type: "text" as const, required: true };
-      const created = await createProfileField(defaultField);
-      if (created) fields.push(created);
-      await setDoc(initRef, { initialized: true });
-    }
-    
-    // Sort by creation date
-    return fields.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+    const res = await apiJson<{ success: boolean; fields: ProfileField[] }>('/api/db/profile-fields');
+    return res.fields || [];
   } catch (error) {
-    console.error("Error in getProfileFields:", error);
+    console.error('Error in getProfileFields:', error);
     return [];
   }
 }
 
-// Create a new profile field (Admin)
-export async function createProfileField(field: Omit<ProfileField, 'id' | 'createdAt'>): Promise<ProfileField | null> {
-  if (!db) return null;
+export async function createProfileField(
+  field: Omit<ProfileField, 'id' | 'createdAt'>
+): Promise<ProfileField | null> {
   try {
-    const fieldsRef = collection(db, 'profile_fields');
-    const newField = {
-      ...field,
-      createdAt: new Date().toISOString()
-    };
-    const docRef = await addDoc(fieldsRef, newField);
-    return { id: docRef.id, ...newField };
+    const res = await apiJson<{ success: boolean; field: ProfileField }>('/api/db/profile-fields', {
+      method: 'POST',
+      body: JSON.stringify({ field }),
+    });
+    return res.field || null;
   } catch (error) {
-    console.error("Error in createProfileField:", error);
+    console.error('Error in createProfileField:', error);
     return null;
   }
 }
 
-// Delete a profile field (Admin)
 export async function deleteProfileField(fieldId: string): Promise<void> {
-  if (!db) return;
-  try {
-    const fieldRef = doc(db, 'profile_fields', fieldId);
-    await deleteDoc(fieldRef);
-  } catch (error) {
-    console.error("Error in deleteProfileField:", error);
-    throw error;
-  }
+  await apiJson(`/api/db/profile-fields?id=${encodeURIComponent(fieldId)}`, {
+    method: 'DELETE',
+  });
 }
 
-// Update a profile field (Admin)
 export async function updateProfileField(
   fieldId: string,
   updates: Partial<Omit<ProfileField, 'id' | 'createdAt'>>
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const fieldRef = doc(db, 'profile_fields', fieldId);
-    await updateDoc(fieldRef, updates);
-  } catch (error) {
-    console.error("Error in updateProfileField:", error);
-    throw error;
-  }
+  await apiJson('/api/db/profile-fields', {
+    method: 'PATCH',
+    body: JSON.stringify({ id: fieldId, updates }),
+  });
 }
 
-// Update User Custom Profile Details (User)
 export async function updateUserProfileDetails(
   uid: string,
   customDetails: Record<string, string>
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const userRef = doc(db, 'users', uid);
-    await updateDoc(userRef, { customDetails });
-  } catch (error) {
-    console.error("Error in updateUserProfileDetails:", error);
-    throw error;
-  }
+  await updateUserProfile(uid, { customDetails });
 }
 
-// Complete User Profile Registration (User)
 export async function completeUserProfileRegistration(
   uid: string,
   customDetails: Record<string, string>,
   name?: string
 ): Promise<void> {
-  if (!db) return;
-  try {
-    const userRef = doc(db, 'users', uid);
-    const updateData: any = {
-      customDetails,
-      registrationCompleted: true
-    };
-    if (name) {
-      updateData.name = name;
-    }
-    await updateDoc(userRef, updateData);
-  } catch (error) {
-    console.error("Error in completeUserProfileRegistration:", error);
-    throw error;
-  }
+  const details: Partial<Omit<UserProfile, 'uid' | 'createdAt'>> = {
+    customDetails,
+    registrationCompleted: true,
+  };
+  if (name) details.name = name;
+  await updateUserProfile(uid, details);
 }
 
-// Update order details (User/Admin)
-export async function updateOrder(
-  id: string,
-  details: Partial<Omit<Order, 'id' | 'createdAt'>>
-): Promise<void> {
-  if (!db) return;
-  try {
-    const orderRef = doc(db, 'orders', id);
-    await updateDoc(orderRef, details);
-  } catch (error) {
-    console.error("Error in updateOrder:", error);
-    throw error;
-  }
-}
-
-// Delete / Cancel order (User/Admin)
-export async function deleteOrder(id: string): Promise<void> {
-  if (!db) return;
-  try {
-    const orderRef = doc(db, 'orders', id);
-    await deleteDoc(orderRef);
-  } catch (error) {
-    console.error("Error in deleteOrder:", error);
-    throw error;
-  }
-}
-
-// Pre-register user profiles (Admin)
 export async function preRegisterUserProfile(
   profile: Omit<UserProfile, 'uid' | 'createdAt'>
 ): Promise<UserProfile | null> {
-  if (!db) return null;
   try {
-    const usersRef = collection(db, 'users');
-    const newProfile = {
-      ...profile,
-      uid: '', // generated empty until they sign up
-      createdAt: new Date().toISOString()
-    };
-    const docRef = await addDoc(usersRef, newProfile);
-    return { ...newProfile, uid: docRef.id } as any;
+    const res = await apiJson<{ success: boolean; user: UserProfile }>('/api/db/users', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'preRegister', profile }),
+    });
+    notifyChannel('users');
+    return res.user || null;
   } catch (error) {
-    console.error("Error in preRegisterUserProfile:", error);
+    console.error('Error in preRegisterUserProfile:', error);
     return null;
   }
 }
 
-// Claim order (Salesman)
-export async function claimOrder(
-  orderId: string,
-  salesmanUid: string,
-  salesmanName: string
-): Promise<void> {
-  if (!db) return;
-  try {
-    const orderRef = doc(db, 'orders', orderId);
-    await updateDoc(orderRef, {
-      status: 'processing',
-      assignedSalesmanUid: salesmanUid,
-      assignedSalesmanName: salesmanName
-    });
-  } catch (error) {
-    console.error("Error in claimOrder:", error);
-    throw error;
-  }
-}
+// ─── GLOBAL SETTINGS ────────────────────────────────────────────────
 
-// Complete / Dispatch order (Salesman)
-export async function completeOrder(orderId: string): Promise<void> {
-  if (!db) return;
-  try {
-    const orderRef = doc(db, 'orders', orderId);
-    await updateDoc(orderRef, { status: 'completed' });
-  } catch (error) {
-    console.error("Error in completeOrder:", error);
-    throw error;
-  }
-}
-
-// Release order back to queue (Salesman)
-export async function releaseOrder(orderId: string): Promise<void> {
-  if (!db) return;
-  try {
-    const orderRef = doc(db, 'orders', orderId);
-    await updateDoc(orderRef, {
-      status: 'pending',
-      assignedSalesmanUid: null,
-      assignedSalesmanName: null,
-      collaborators: []
-    });
-  } catch (error) {
-    console.error("Error in releaseOrder:", error);
-    throw error;
-  }
-}
-
-// Join an in-progress order as a co-picker (Salesman Co-Sharing)
-export async function joinOrder(
-  orderId: string,
-  salesmanUid: string,
-  salesmanName: string
-): Promise<void> {
-  if (!db) return;
-  try {
-    const orderRef = doc(db, 'orders', orderId);
-    const snap = await getDoc(orderRef);
-    if (!snap.exists()) throw new Error("Order not found");
-    const data = snap.data() as Order;
-    const currentCollaborators = data.collaborators || [];
-    // Don't duplicate if already primary or already in collaborators
-    if (data.assignedSalesmanUid === salesmanUid || currentCollaborators.some(c => c.uid === salesmanUid)) {
-      return;
-    }
-    const updatedCollaborators = [
-      ...currentCollaborators,
-      {
-        uid: salesmanUid,
-        name: salesmanName,
-        joinedAt: new Date().toISOString()
-      }
-    ];
-    await updateDoc(orderRef, {
-      collaborators: updatedCollaborators,
-      status: 'processing'
-    });
-  } catch (error) {
-    console.error("Error in joinOrder:", error);
-    throw error;
-  }
-}
-
-// Leave an order (Salesman Co-Sharing)
-export async function leaveOrder(
-  orderId: string,
-  salesmanUid: string
-): Promise<void> {
-  if (!db) return;
-  try {
-    const orderRef = doc(db, 'orders', orderId);
-    const snap = await getDoc(orderRef);
-    if (!snap.exists()) throw new Error("Order not found");
-    const data = snap.data() as Order;
-    const currentCollaborators = (data.collaborators || []).filter(c => c.uid !== salesmanUid);
-
-    // If primary salesman is leaving
-    if (data.assignedSalesmanUid === salesmanUid) {
-      if (currentCollaborators.length > 0) {
-        // Promote first collaborator to primary
-        const newPrimary = currentCollaborators[0];
-        const remainingCollaborators = currentCollaborators.slice(1);
-        await updateDoc(orderRef, {
-          assignedSalesmanUid: newPrimary.uid,
-          assignedSalesmanName: newPrimary.name,
-          collaborators: remainingCollaborators
-        });
-      } else {
-        // No one left, release back to pending
-        await updateDoc(orderRef, {
-          status: 'pending',
-          assignedSalesmanUid: null,
-          assignedSalesmanName: null,
-          collaborators: []
-        });
-      }
-    } else {
-      // Just removing from collaborators list
-      await updateDoc(orderRef, {
-        collaborators: currentCollaborators
-      });
-    }
-  } catch (error) {
-    console.error("Error in leaveOrder:", error);
-    throw error;
-  }
-}
-
-// Update single item prep status in real-time (Collaborative Picking)
-export async function updateOrderItemPrep(
-  orderId: string,
-  itemIndex: number,
-  prepStatus: 'found' | 'hold' | 'not_found',
-  salesmanUid: string,
-  salesmanName: string
-): Promise<void> {
-  if (!db) return;
-  try {
-    const orderRef = doc(db, 'orders', orderId);
-    const snap = await getDoc(orderRef);
-    if (!snap.exists()) throw new Error("Order not found");
-    const data = snap.data() as Order;
-    if (!data.items || !data.items[itemIndex]) throw new Error("Item not found in order");
-
-    const updatedItems = [...data.items];
-    updatedItems[itemIndex] = {
-      ...updatedItems[itemIndex],
-      prepStatus,
-      pickedByUid: salesmanUid,
-      pickedByName: salesmanName,
-      pickedAt: new Date().toISOString()
-    };
-
-    await updateDoc(orderRef, {
-      items: updatedItems
-    });
-  } catch (error) {
-    console.error("Error in updateOrderItemPrep:", error);
-    throw error;
-  }
-}
-
-// Global Settings Interface
 export interface GlobalSettings {
   categories: string[];
   priceRangePct: number;
@@ -1344,31 +835,22 @@ export interface GlobalSettings {
 
 const DEFAULT_SETTINGS: GlobalSettings = {
   categories: ['Electronics', 'Fashion', 'Home & Kitchen', 'Beauty & Care', 'Furniture & Decor', 'Fitness'],
-  priceRangePct: 5
+  priceRangePct: 5,
 };
 
-// Retrieve Global Settings from Firestore
 export async function getGlobalSettings(): Promise<GlobalSettings> {
-  if (db) {
-    try {
-      const docRef = doc(db, 'settings', 'global');
-      const docSnap = await getDoc(docRef);
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        return {
-          categories: data.categories || DEFAULT_SETTINGS.categories,
-          priceRangePct: data.priceRangePct !== undefined ? data.priceRangePct : DEFAULT_SETTINGS.priceRangePct
-        };
-      }
-      // Seed default settings if not exists
-      await setDoc(docRef, DEFAULT_SETTINGS);
-      return DEFAULT_SETTINGS;
-    } catch (err) {
-      console.warn("Error fetching global settings from client Firestore, attempting public fallback:", err);
+  try {
+    const res = await apiJson<{ success: boolean; settings: GlobalSettings }>('/api/db/settings');
+    if (res.settings) {
+      return {
+        categories: res.settings.categories?.length ? res.settings.categories : DEFAULT_SETTINGS.categories,
+        priceRangePct: res.settings.priceRangePct !== undefined ? res.settings.priceRangePct : DEFAULT_SETTINGS.priceRangePct,
+      };
     }
+  } catch (err) {
+    console.warn('Error fetching global settings, attempting public fallback:', err);
   }
 
-  // Public fallback for guest / unauthenticated users
   if (typeof window !== 'undefined') {
     try {
       const res = await fetch('/api/settings/public');
@@ -1376,26 +858,26 @@ export async function getGlobalSettings(): Promise<GlobalSettings> {
         const json = await res.json();
         if (json.settings) {
           return {
-            categories: json.settings.categories || DEFAULT_SETTINGS.categories,
-            priceRangePct: json.settings.priceRangePct !== undefined ? json.settings.priceRangePct : DEFAULT_SETTINGS.priceRangePct
+            categories: json.settings.categories?.length ? json.settings.categories : DEFAULT_SETTINGS.categories,
+            priceRangePct: json.settings.priceRangePct !== undefined ? json.settings.priceRangePct : DEFAULT_SETTINGS.priceRangePct,
           };
         }
       }
-    } catch (e) {}
+    } catch {}
   }
 
   return DEFAULT_SETTINGS;
 }
 
-// Update Global Settings in Firestore
 export async function updateGlobalSettings(settings: Partial<GlobalSettings>): Promise<boolean> {
-  if (!db) return false;
   try {
-    const docRef = doc(db, 'settings', 'global');
-    await setDoc(docRef, settings, { merge: true });
+    await apiJson('/api/db/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ settings }),
+    });
     return true;
   } catch (err) {
-    console.error("Error updating global settings:", err);
+    console.error('Error updating global settings:', err);
     return false;
   }
 }
@@ -1414,70 +896,40 @@ export interface StockAlert {
   resolvedAt?: string;
 }
 
-// Create a stock alert (Salesman reports out-of-stock)
 export async function createStockAlert(
   alert: Omit<StockAlert, 'id' | 'createdAt' | 'resolved'>
 ): Promise<StockAlert | null> {
-  if (!db) return null;
   try {
-    const alertsRef = collection(db, 'stock_alerts');
-    const newAlert = sanitizeForFirestore({
-      ...alert,
-      resolved: false,
-      createdAt: new Date().toISOString()
+    const res = await apiJson<{ success: boolean; alert: StockAlert }>('/api/db/stock-alerts', {
+      method: 'POST',
+      body: JSON.stringify({ alert }),
     });
-    const docRef = await addDoc(alertsRef, newAlert);
-    return { id: docRef.id, ...newAlert };
+    notifyChannel('stock_alerts');
+    return res.alert || null;
   } catch (error) {
     console.error('Error creating stock alert:', error);
     return null;
   }
 }
 
-// Subscribe to stock alerts in real-time (Admin)
-export function subscribeToStockAlerts(
-  callback: (alerts: StockAlert[]) => void
-): () => void {
-  if (!db) { callback([]); return () => {}; }
-  const alertsRef = collection(db, 'stock_alerts');
-  const q = query(alertsRef, orderBy('createdAt', 'desc'));
-  return onSnapshot(q, (snapshot) => {
-    const alerts: StockAlert[] = [];
-    snapshot.forEach((doc) => {
-      alerts.push({ id: doc.id, ...doc.data() } as StockAlert);
-    });
-    callback(alerts);
-  });
+export function subscribeToStockAlerts(callback: (alerts: StockAlert[]) => void): () => void {
+  return createPollingSubscription(
+    'stock_alerts',
+    async () => {
+      const res = await apiJson<{ success: boolean; alerts: StockAlert[] }>('/api/db/stock-alerts');
+      return res.alerts || [];
+    },
+    callback,
+    45000
+  );
 }
 
-// Resolve a stock alert (Admin)
 export async function resolveStockAlert(id: string): Promise<void> {
-  if (!db) return;
-  try {
-    const alertRef = doc(db, 'stock_alerts', id);
-    await updateDoc(alertRef, {
-      resolved: true,
-      resolvedAt: new Date().toISOString()
-    });
-  } catch (error) {
-    console.error('Error resolving stock alert:', error);
-    throw error;
-  }
-}
-
-// Add salesman note to an order
-export async function addSalesmanNote(
-  orderId: string,
-  note: string
-): Promise<void> {
-  if (!db) return;
-  try {
-    const orderRef = doc(db, 'orders', orderId);
-    await updateDoc(orderRef, { salesmanNotes: note });
-  } catch (error) {
-    console.error('Error adding salesman note:', error);
-    throw error;
-  }
+  await apiJson('/api/db/stock-alerts', {
+    method: 'PATCH',
+    body: JSON.stringify({ id }),
+  });
+  notifyChannel('stock_alerts');
 }
 
 // ─── ACTIVITY / AUDIT LOGS ──────────────────────────────────────────
@@ -1495,17 +947,15 @@ export interface ActivityLog {
   timestamp: string;
 }
 
-// Log a new activity/audit entry into Firestore (with local cache fallback)
 export async function logActivity(
   entry: Omit<ActivityLog, 'id' | 'timestamp'>
 ): Promise<ActivityLog | null> {
   const newLog: ActivityLog = {
     id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    ...sanitizeForFirestore(entry),
-    timestamp: new Date().toISOString()
+    ...entry,
+    timestamp: new Date().toISOString(),
   };
 
-  // Always save to local fallback cache immediately for responsive UI
   try {
     const existingRaw = typeof window !== 'undefined' ? localStorage.getItem('admin_activity_logs') : null;
     const existingLogs: ActivityLog[] = existingRaw ? JSON.parse(existingRaw) : [];
@@ -1514,100 +964,70 @@ export async function logActivity(
       localStorage.setItem('admin_activity_logs', JSON.stringify(updatedLogs));
     }
   } catch (e) {
-    console.warn("Could not save activity log to localStorage:", e);
+    console.warn('Could not save activity log to localStorage:', e);
   }
 
-  if (!db) return newLog;
-
   try {
-    const logsRef = collection(db, 'activity_logs');
-    const docRef = await addDoc(logsRef, sanitizeForFirestore({
-      ...entry,
-      timestamp: newLog.timestamp
-    }));
-    return { ...newLog, id: docRef.id };
+    const res = await apiJson<{ success: boolean; log: ActivityLog }>('/api/db/activity-logs', {
+      method: 'POST',
+      body: JSON.stringify({ entry: { ...entry, timestamp: newLog.timestamp } }),
+    });
+    notifyChannel('activity_logs');
+    return res.log || newLog;
   } catch (error) {
-    console.warn('Firestore activity log write notice (saved to local logs):', error);
+    console.warn('Supabase activity log write notice (saved to local logs):', error);
     return newLog;
   }
 }
 
-// Fetch all activity logs
 export async function getActivityLogs(): Promise<ActivityLog[]> {
-  if (!db) return [];
   try {
-    const logsRef = collection(db, 'activity_logs');
-    const q = query(logsRef, orderBy('timestamp', 'desc'), limit(200));
-    const querySnapshot = await getDocs(q);
-    const logs: ActivityLog[] = [];
-    querySnapshot.forEach((doc) => {
-      logs.push({ id: doc.id, ...doc.data() } as ActivityLog);
-    });
-    return logs;
+    const res = await apiJson<{ success: boolean; logs: ActivityLog[] }>('/api/db/activity-logs');
+    return res.logs || [];
   } catch (error) {
-    console.warn('Error fetching activity logs from Firestore:', error);
+    console.warn('Error fetching activity logs from Supabase:', error);
     try {
       const raw = typeof window !== 'undefined' ? localStorage.getItem('admin_activity_logs') : null;
       return raw ? JSON.parse(raw) : [];
-    } catch (e) {
+    } catch {
       return [];
     }
   }
 }
 
-// Subscribe to activity logs in real time (merging Firestore & Local Cache)
-export function subscribeToActivityLogs(
-  callback: (logs: ActivityLog[]) => void
-): () => void {
+export function subscribeToActivityLogs(callback: (logs: ActivityLog[]) => void): () => void {
   const getLocalLogs = (): ActivityLog[] => {
     try {
       const raw = typeof window !== 'undefined' ? localStorage.getItem('admin_activity_logs') : null;
       return raw ? JSON.parse(raw) : [];
-    } catch (e) {
+    } catch {
       return [];
     }
   };
 
-  if (!db) {
-    callback(getLocalLogs());
-    return () => {};
-  }
-
-  try {
-    const logsRef = collection(db, 'activity_logs');
-    const q = query(logsRef, orderBy('timestamp', 'desc'), limit(200));
-    return onSnapshot(q, (snapshot) => {
-      const firestoreLogs: ActivityLog[] = [];
-      snapshot.forEach((doc) => {
-        firestoreLogs.push({ id: doc.id, ...doc.data() } as ActivityLog);
-      });
+  return createPollingSubscription(
+    'activity_logs',
+    async () => {
+      const dbLogs = await getActivityLogs();
       const localLogs = getLocalLogs();
-
-      // Deduplicate local and firestore logs by timestamp/id
-      const combined = [...firestoreLogs];
-      localLogs.forEach(localItem => {
-        if (!combined.some(c => c.timestamp === localItem.timestamp || (c.id && c.id === localItem.id))) {
+      const combined = [...dbLogs];
+      localLogs.forEach((localItem) => {
+        if (!combined.some((c) => c.timestamp === localItem.timestamp || (c.id && c.id === localItem.id))) {
           combined.push(localItem);
         }
       });
-
       combined.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-      callback(combined);
-    }, (error) => {
-      console.warn('Firestore activity log listener notice (using local logs):', error);
-      callback(getLocalLogs());
-    });
-  } catch (error) {
-    console.warn('Failed to setup activity logs subscription (using local logs):', error);
-    callback(getLocalLogs());
-    return () => {};
-  }
+      return combined;
+    },
+    callback,
+    60000
+  );
 }
 
-// Admin Navigation Tabs
+// ─── ROLES ──────────────────────────────────────────────────────────
+
 export type AdminTabKey = 'users' | 'staff' | 'orders' | 'products' | 'barcodes' | 'fields' | 'notifications' | 'logs' | 'roles';
 
-// Dynamic Role Permission Schema
 export interface RolePermission {
   id: string;
   name: string;
@@ -1617,109 +1037,89 @@ export interface RolePermission {
   isSystem?: boolean;
 }
 
-// Built-in Default System Roles
 export const DEFAULT_SYSTEM_ROLES: RolePermission[] = [
   {
     id: 'admin',
     name: 'Super Admin',
     description: 'Full administrative power across all features and settings.',
     allowedTabs: ['users', 'staff', 'orders', 'products', 'barcodes', 'fields', 'notifications', 'logs', 'roles'],
-    isSystem: true
+    isSystem: true,
   },
   {
     id: 'sub-admin',
     name: 'Sub Admin',
     description: 'Management access for User Approvals, Order Requests, and Catalog.',
     allowedTabs: ['users', 'orders', 'products', 'barcodes', 'notifications'],
-    isSystem: true
+    isSystem: true,
   },
   {
     id: 'salesman',
     name: 'Salesman',
     description: 'Staff member managing order requests and product catalog.',
     allowedTabs: ['orders', 'products', 'barcodes'],
-    isSystem: true
+    isSystem: true,
   },
   {
     id: 'client',
     name: 'Client',
     description: 'B2B Wholesale Customer with storefront browsing access.',
     allowedTabs: [],
-    isSystem: true
-  }
+    isSystem: true,
+  },
 ];
 
-// Subscribe to dynamic roles in real time
-export function subscribeToRoles(
-  callback: (roles: RolePermission[]) => void
-): () => void {
-  if (!db) {
-    callback(DEFAULT_SYSTEM_ROLES);
-    return () => {};
-  }
-
-  try {
-    const rolesRef = collection(db, 'roles');
-    return onSnapshot(rolesRef, (snapshot) => {
-      const dbRoles: RolePermission[] = [];
-      snapshot.forEach((docSnap) => {
-        dbRoles.push({ id: docSnap.id, ...docSnap.data() } as RolePermission);
-      });
-
-      // Merge defaults with custom roles from DB
-      const combined = [...DEFAULT_SYSTEM_ROLES];
-      dbRoles.forEach(dbRole => {
-        const index = combined.findIndex(r => r.id === dbRole.id);
-        if (index >= 0) {
-          combined[index] = { ...combined[index], ...dbRole };
-        } else {
-          combined.push(dbRole);
-        }
-      });
-
-      callback(combined);
-    }, (err) => {
-      console.warn("Roles listener notice (using default system roles):", err);
-      callback(DEFAULT_SYSTEM_ROLES);
-    });
-  } catch (err) {
-    console.error("Failed to setup roles listener:", err);
-    callback(DEFAULT_SYSTEM_ROLES);
-    return () => {};
-  }
+export function subscribeToRoles(callback: (roles: RolePermission[]) => void): () => void {
+  return createPollingSubscription(
+    'roles',
+    async () => {
+      try {
+        const res = await apiJson<{ success: boolean; roles: RolePermission[] }>('/api/db/roles');
+        const dbRoles = res.roles || [];
+        const combined = [...DEFAULT_SYSTEM_ROLES];
+        dbRoles.forEach((dbRole) => {
+          const index = combined.findIndex((r) => r.id === dbRole.id);
+          if (index >= 0) {
+            combined[index] = { ...combined[index], ...dbRole };
+          } else {
+            combined.push(dbRole);
+          }
+        });
+        return combined;
+      } catch (err) {
+        console.warn('Roles fetch notice (using default system roles):', err);
+        return DEFAULT_SYSTEM_ROLES;
+      }
+    },
+    callback,
+    300000
+  );
 }
 
-// Create or update dynamic role in Firestore
 export async function saveRole(role: RolePermission): Promise<boolean> {
-  if (!db || !role.id) return false;
+  if (!role.id) return false;
   try {
-    const roleRef = doc(db, 'roles', role.id);
-    const dataToSave = sanitizeForFirestore({
-      name: role.name,
-      description: role.description || '',
-      allowedTabs: role.allowedTabs || [],
-      createdAt: role.createdAt || new Date().toISOString(),
-      isSystem: role.isSystem ?? false
+    await apiJson('/api/db/roles', {
+      method: 'POST',
+      body: JSON.stringify({ role }),
     });
-    await setDoc(roleRef, dataToSave, { merge: true });
+    notifyChannel('roles');
     return true;
   } catch (err) {
-    console.error("Failed to save role:", err);
+    console.error('Failed to save role:', err);
     return false;
   }
 }
 
-// Delete custom role from Firestore
 export async function deleteRole(roleId: string): Promise<boolean> {
-  if (!db || !roleId) return false;
+  if (!roleId) return false;
   try {
-    const roleRef = doc(db, 'roles', roleId);
-    await deleteDoc(roleRef);
+    await apiJson(`/api/db/roles?id=${encodeURIComponent(roleId)}`, {
+      method: 'DELETE',
+    });
+    notifyChannel('roles');
     return true;
   } catch (err) {
-    console.error("Failed to delete role:", err);
+    console.error('Failed to delete role:', err);
     return false;
   }
 }
-
-

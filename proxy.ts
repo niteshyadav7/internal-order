@@ -10,17 +10,26 @@ const allowedOrigins = [
 ];
 
 const corsOptions = {
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, Accept',
   'Access-Control-Allow-Credentials': 'true',
 };
 
+function isTrustedOrigin(origin: string): boolean {
+  if (!origin) return false;
+  if (allowedOrigins.includes(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === 'https:' && parsed.hostname.endsWith('.phyteam.com');
+  } catch {
+    return false;
+  }
+}
+
 export function proxy(request: NextRequest) {
   // Check the origin from the request headers
   const origin = request.headers.get('origin') ?? '';
-  
-  // Allow if origin matches listed domains, or if it is any subdomain under phyteam.com
-  const isAllowedOrigin = allowedOrigins.includes(origin) || origin.endsWith('.phyteam.com');
+  const isAllowedOrigin = isTrustedOrigin(origin);
 
   // Handle CORS preflight (OPTIONS) requests
   const isPreflight = request.method === 'OPTIONS';

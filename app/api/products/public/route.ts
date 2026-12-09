@@ -1,39 +1,58 @@
 import { NextResponse } from 'next/server';
-import { getAdminDb } from '../../../lib/firebaseAdmin';
+import { prisma } from '../../../lib/prisma';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const adminDb = getAdminDb();
-    const productsRef = adminDb.collection('products');
-    const snapshot = await productsRef.get();
+    // Select only storefront fields (excludes admin audit/history blobs to cut payload & egress)
+    const products = await prisma.product.findMany({
+      where: {
+        approvalStatus: 'approved',
+        isAbandoned: false,
+        inStock: true,
+      },
+      select: {
+        id: true,
+        nameEn: true,
+        nameHi: true,
+        descEn: true,
+        descHi: true,
+        price: true,
+        unit: true,
+        imageUrl: true,
+        category: true,
+        createdAt: true,
+        inStock: true,
+        code: true,
+        design: true,
+        location: true,
+        brand: true,
+        images: true,
+        variants: true,
+        priceRangePct: true,
+        minPrice: true,
+        maxPrice: true,
+        isAbandoned: true,
+        approvalStatus: true,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 1000,
+    });
 
-    const products: any[] = [];
-    snapshot.forEach((doc) => {
-      const data = doc.data();
-      // Only include approved products that are in stock and not abandoned
-      if (
-        data.inStock !== false &&
-        !data.isAbandoned &&
-        (!data.approvalStatus || data.approvalStatus === 'approved')
-      ) {
-        products.push({ id: doc.id, ...data });
+    return NextResponse.json(
+      {
+        success: true,
+        products,
+        count: products.length,
+      },
+      {
+        headers: {
+          // Served from Vercel Edge CDN for 60s, stale-while-revalidate for 5m
+          'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+        },
       }
-    });
-
-    // Sort by creation date descending
-    products.sort((a, b) => {
-      const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-      return dateB - dateA;
-    });
-
-    return NextResponse.json({
-      success: true,
-      products,
-      count: products.length
-    });
+    );
   } catch (error: any) {
     console.error('Error fetching public products catalog:', error);
     return NextResponse.json(

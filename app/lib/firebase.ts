@@ -1,7 +1,7 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getStorage } from 'firebase/storage';
 
+// Hybrid Architecture: Firebase is used strictly for Authentication (and optional FCM)
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
   authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
@@ -11,16 +11,15 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-// Initialize Firebase safely (checks if API key is present for server-side build environments)
-const hasFirebaseKeys = typeof process.env.NEXT_PUBLIC_FIREBASE_API_KEY === 'string' && process.env.NEXT_PUBLIC_FIREBASE_API_KEY.length > 0;
+const hasFirebaseKeys =
+  typeof process.env.NEXT_PUBLIC_FIREBASE_API_KEY === 'string' &&
+  process.env.NEXT_PUBLIC_FIREBASE_API_KEY.length > 0;
 
-const app = hasFirebaseKeys 
+const app = hasFirebaseKeys
   ? (getApps().length === 0 ? initializeApp(firebaseConfig) : getApp())
   : null;
 
 const auth = app ? getAuth(app) : null;
 const googleProvider = app ? new GoogleAuthProvider() : null;
-const storage = app ? getStorage(app) : null;
 
-// Google Provider configured without forced account chooser to enable fast login
-export { app, auth, googleProvider, storage };
+export { app, auth, googleProvider };

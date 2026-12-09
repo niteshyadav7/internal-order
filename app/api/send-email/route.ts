@@ -1,14 +1,41 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
-import { getAdminApp, getAdminDb } from '../../lib/firebaseAdmin';
+import { getAdminApp } from '../../lib/firebaseAdmin';
 import { getMessaging } from 'firebase-admin/messaging';
+import { prisma } from '../../lib/prisma';
+import { requireAuth } from '../../lib/apiAuth';
 
-export async function POST(request: Request) {
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeOrigin(rawOrigin: unknown): string {
+  if (typeof rawOrigin === 'string') {
+    try {
+      const parsed = new URL(rawOrigin);
+      if (parsed.protocol === 'https:' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+        return parsed.origin;
+      }
+    } catch {}
+  }
+  return 'https://balajitextiles.phyteam.com';
+}
+
+export async function POST(request: NextRequest) {
+  const { error: authError } = await requireAuth(request);
+  if (authError) return authError;
+
   try {
     const { order, origin } = await request.json();
-    if (!order) {
+    if (!order || !Array.isArray(order.items)) {
       return NextResponse.json({ success: false, error: 'Missing order details' }, { status: 400 });
     }
+    const safeOrigin = sanitizeOrigin(origin);
 
     const smtpUser = process.env.SMTP_USER;
     const smtpPass = process.env.SMTP_PASS;
@@ -22,10 +49,11 @@ export async function POST(request: Request) {
     const salesmanTokens: string[] = [];
 
     try {
-      const adminDb = getAdminDb();
-      const salesmenSnap = await adminDb.collection('users').where('role', '==', 'salesman').get();
-      salesmenSnap.forEach((doc) => {
-        const data = doc.data();
+      const salesmen = await prisma.user.findMany({
+        where: { role: 'salesman' },
+        select: { email: true, fcmTokens: true },
+      });
+      salesmen.forEach((data) => {
         if (data.email && typeof data.email === 'string') {
           recipientEmails.push(data.email);
         }
@@ -34,7 +62,7 @@ export async function POST(request: Request) {
         }
       });
     } catch (dbErr) {
-      console.warn('⚠️ Warning: Failed to query salesmen profiles from Firestore:', dbErr);
+      console.warn('⚠️ Warning: Failed to query salesmen profiles from Supabase:', dbErr);
     }
 
     // Deduplicate recipient emails & tokens
@@ -54,7 +82,7 @@ export async function POST(request: Request) {
           },
           webpush: {
             fcmOptions: {
-              link: `${origin || 'http://localhost:3000'}/salesman`
+              link: `${safeOrigin}/salesman`
             },
             notification: {
               icon: '/icon.png',
@@ -99,21 +127,21 @@ export async function POST(request: Request) {
     const itemsHtml = order.items.map((item: any) => `
       <tr>
         <td style="padding: 12px; border-bottom: 1px solid #e2e8f0; font-family: sans-serif; font-size: 14px; color: #1e293b;">
-          <strong>${item.nameEn}</strong>
+          <strong>${escapeHtml(item.nameEn)}</strong>
         </td>
         <td style="padding: 12px; border-bottom: 1px solid #e2e8f0; font-family: sans-serif; font-size: 14px; color: #475569; text-align: center;">
-          ${item.quantity} ${item.unit || 'unit'}
+          ${Number(item.quantity) || 0} ${escapeHtml(item.unit || 'unit')}
         </td>
         <td style="padding: 12px; border-bottom: 1px solid #e2e8f0; font-family: sans-serif; font-size: 14px; color: #475569; text-align: right;">
-          ₹${item.price.toLocaleString()}
+          ₹${(Number(item.price) || 0).toLocaleString()}
         </td>
         <td style="padding: 12px; border-bottom: 1px solid #e2e8f0; font-family: sans-serif; font-size: 14px; color: #1e293b; font-weight: bold; text-align: right;">
-          ₹${(item.price * item.quantity).toLocaleString()}
+          ₹${((Number(item.price) || 0) * (Number(item.quantity) || 0)).toLocaleString()}
         </td>
       </tr>
     `).join('');
 
-    const dashboardUrl = `${origin || 'http://localhost:3000'}/salesman`;
+    const dashboardUrl = `${safeOrigin}/salesman`;
 
     const htmlContent = `
       <!DOCTYPE html>
@@ -138,7 +166,7 @@ export async function POST(request: Request) {
                       New Order Request Alert
                     </h1>
                     <p style="color: #94a3b8; font-size: 12px; margin: 6px 0 0 0; font-weight: 500;">
-                      Order ID: #${order.id}
+                      Order ID: #${escapeHtml(order.id)}
                     </p>
                   </td>
                 </tr>
@@ -154,10 +182,10 @@ export async function POST(request: Request) {
                             Buyer Credentials
                           </h3>
                           <p style="color: #0f172a; font-size: 14px; font-weight: 700; margin: 0;">
-                            ${order.userName}
+                            ${escapeHtml(order.userName)}
                           </p>
                           <p style="color: #475569; font-size: 13px; font-weight: 500; margin: 4px 0 0 0;">
-                            ${order.userEmail}
+                            ${escapeHtml(order.userEmail)}
                           </p>
                         </td>
                       </tr>
