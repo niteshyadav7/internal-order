@@ -4,7 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { getProfileFields, completeUserProfileRegistration, ProfileField } from '../../lib/db';
 import { getTranslation, LangType } from '../../lib/translations';
-import { Loader2, AlertCircle } from 'lucide-react';
+import { loadPendingOrderFlow } from '../../lib/pendingOrder';
+import { Loader2, AlertCircle, ShoppingBag } from 'lucide-react';
 
 interface RegistrationFormProps {
   onComplete: () => void;
@@ -19,8 +20,16 @@ export default function RegistrationForm({ onComplete }: RegistrationFormProps) 
   const [loadingFields, setLoadingFields] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingItemCount, setPendingItemCount] = useState(0);
 
   const t = (key: any) => getTranslation(lang, key);
+
+  useEffect(() => {
+    const pending = loadPendingOrderFlow();
+    if (pending && pending.items.length > 0) {
+      setPendingItemCount(pending.items.length);
+    }
+  }, []);
 
   useEffect(() => {
     const fetchFields = async () => {
@@ -106,9 +115,18 @@ export default function RegistrationForm({ onComplete }: RegistrationFormProps) 
               {t('completeRegistrationTitle')}
             </h2>
             <p className="text-xs font-semibold text-slate-400 dark:text-zinc-505 leading-relaxed">
-              {t('completeRegistrationSub')}
+              {pendingItemCount > 0
+                ? 'Fill your details below to complete your order request and send it directly on WhatsApp.'
+                : t('completeRegistrationSub')}
             </p>
           </div>
+
+          {pendingItemCount > 0 && (
+            <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 rounded-2xl p-3 flex items-center justify-center gap-2 text-xs font-extrabold text-emerald-700 dark:text-emerald-300">
+              <ShoppingBag className="w-4 h-4 flex-shrink-0" />
+              <span>{pendingItemCount} selected item{pendingItemCount > 1 ? 's' : ''} ready for WhatsApp order</span>
+            </div>
+          )}
         </div>
 
         {error && (

@@ -25,11 +25,13 @@ import {
 import { Product, ProductVariant, getPriceRange } from '../../lib/db';
 import { BarcodeSvg, downloadBarcodeSvg } from '../../lib/barcode';
 import Button from '../atoms/Button';
+import Loader from '../atoms/Loader';
 
 interface ProductBarcodesTabProps {
   products: Product[];
   categories?: string[];
   priceRangePct?: number;
+  loading?: boolean;
 }
 
 interface PrintableLabelItem {
@@ -37,6 +39,7 @@ interface PrintableLabelItem {
   uniqueKey: string;
   name: string;
   code: string;
+  hasCode: boolean;
   design: string;
   price: string;
   unit: string;
@@ -50,7 +53,8 @@ interface PrintableLabelItem {
 export default function ProductBarcodesTab({
   products,
   categories = [],
-  priceRangePct = 5
+  priceRangePct = 5,
+  loading = false,
 }: ProductBarcodesTabProps) {
   // Search & Filter States
   const [searchQuery, setSearchQuery] = useState('');
@@ -79,6 +83,7 @@ export default function ProductBarcodesTab({
     const list: PrintableLabelItem[] = [];
 
     products.forEach((product) => {
+      const hasRealProductCode = Boolean(product.code && product.code.trim().length > 0);
       const prodCode = product.code?.trim() || product.id || 'N/A';
       const prodPrice = getPriceRange(
         product.price, 
@@ -95,6 +100,7 @@ export default function ProductBarcodesTab({
           uniqueKey: `prod-${productId || prodCode}`,
           name: product.nameEn,
           code: prodCode,
+          hasCode: hasRealProductCode,
           design: product.design?.trim() || 'Standard',
           price: prodPrice,
           unit: product.unit || 'Pcs',
@@ -124,6 +130,7 @@ export default function ProductBarcodesTab({
               uniqueKey: `var-${productId}-${v.id || vIdx}`,
               name: product.nameEn,
               code: varCode,
+              hasCode: hasRealProductCode,
               design: varDesign,
               price: prodPrice,
               unit: product.unit || 'Pcs',
@@ -141,6 +148,7 @@ export default function ProductBarcodesTab({
             uniqueKey: `prod-${productId || prodCode}`,
             name: product.nameEn,
             code: prodCode,
+            hasCode: hasRealProductCode,
             design: product.design?.trim() || 'Standard',
             price: prodPrice,
             unit: product.unit || 'Pcs',
@@ -170,10 +178,9 @@ export default function ProductBarcodesTab({
       const matchesCategory = selectedCategory === 'All' ||
         item.category.toLowerCase() === selectedCategory.toLowerCase();
 
-      const hasRealCode = item.code && item.code !== 'N/A' && !item.code.startsWith('prod-');
       const matchesCodeStatus = codeFilter === 'all' ||
-        (codeFilter === 'with-code' && hasRealCode) ||
-        (codeFilter === 'missing-code' && !hasRealCode);
+        (codeFilter === 'with-code' && item.hasCode) ||
+        (codeFilter === 'missing-code' && !item.hasCode);
 
       return matchesSearch && matchesCategory && matchesCodeStatus;
     });
@@ -277,6 +284,15 @@ export default function ProductBarcodesTab({
   const totalProductsCount = products.length;
   const productsWithCode = products.filter(p => p.code && p.code.trim().length > 0).length;
   const missingCodeCount = totalProductsCount - productsWithCode;
+  const scannablePercent = totalProductsCount > 0 ? Math.round((productsWithCode / totalProductsCount) * 100) : 0;
+
+  if (loading && products.length === 0) {
+    return (
+      <div className="py-16 flex flex-col items-center justify-center bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-3xl shadow-xs">
+        <Loader variant="inline" text="Loading product barcodes..." />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 text-left">
@@ -383,7 +399,7 @@ export default function ProductBarcodesTab({
               <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">{productsWithCode}</span>
               <span className="text-xs font-bold text-slate-400">Barcoded</span>
             </div>
-            <p className="text-[10px] font-semibold text-slate-400 dark:text-zinc-500">100% scannable items</p>
+            <p className="text-[10px] font-semibold text-slate-400 dark:text-zinc-500">{scannablePercent}% with product code</p>
           </div>
 
           <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-2xl p-4 shadow-xs space-y-1 col-span-2 sm:col-span-1">
@@ -417,14 +433,14 @@ export default function ProductBarcodesTab({
             <input
               ref={scannerInputRef}
               type="text"
-              placeholder="Scan barcode with gun or type code & hit Enter..."
+              placeholder="Scan barcode or type code..."
               value={scannerInput}
               onChange={(e) => setScannerInput(e.target.value)}
               onKeyDown={handleScannerKeyDown}
-              className="w-full pl-9 pr-24 py-2.5 bg-white dark:bg-zinc-900 border border-[#5d51e8]/40 focus:border-[#5d51e8] rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 placeholder-slate-400 outline-none shadow-xs transition-all"
+              className="w-full pl-9 pr-16 py-2.5 bg-white dark:bg-zinc-900 border border-[#5d51e8]/40 focus:border-[#5d51e8] rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 placeholder-slate-400 outline-none shadow-xs transition-all"
             />
             <Barcode className="w-4 h-4 text-[#5d51e8] absolute left-3 top-1/2 -translate-y-1/2" />
-            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-extrabold text-slate-400 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800">
+            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-extrabold text-slate-400 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 whitespace-nowrap pointer-events-none">
               Press ↵
             </span>
           </div>

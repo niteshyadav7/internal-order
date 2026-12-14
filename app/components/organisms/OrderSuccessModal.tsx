@@ -1,5 +1,6 @@
 import React from 'react';
-import { Check } from 'lucide-react';
+import { Check, MessageCircle } from 'lucide-react';
+import { BALAJI_DISPLAY_PHONE } from '../../lib/constants';
 
 interface OrderSuccessModalProps {
   isOpen: boolean;
@@ -7,6 +8,7 @@ interface OrderSuccessModalProps {
   title: string;
   message: string;
   okText: string;
+  whatsAppUrl?: string | null;
 }
 
 export default function OrderSuccessModal({
@@ -14,7 +16,8 @@ export default function OrderSuccessModal({
   onClose,
   title,
   message,
-  okText
+  okText,
+  whatsAppUrl,
 }: OrderSuccessModalProps) {
   React.useEffect(() => {
     if (!isOpen) return;
@@ -52,13 +55,27 @@ export default function OrderSuccessModal({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-full bg-[#5d51e8] hover:bg-[#4b3fd3] text-white font-black text-sm py-3.5 px-6 rounded-full shadow-md shadow-[#5d51e8]/25 transition-transform active:scale-95 cursor-pointer"
-        >
-          {okText}
-        </button>
+        <div className="space-y-2.5">
+          {whatsAppUrl && (
+            <a
+              href={whatsAppUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full bg-[#25D366] hover:bg-[#1fbd5b] text-white font-black text-sm py-3.5 px-6 rounded-full shadow-lg shadow-[#25D366]/25 transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-2"
+            >
+              <MessageCircle className="w-4 h-4 fill-current" />
+              <span>Send on WhatsApp ({BALAJI_DISPLAY_PHONE})</span>
+            </a>
+          )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full bg-[#5d51e8] hover:bg-[#4b3fd3] text-white font-black text-sm py-3.5 px-6 rounded-full shadow-md shadow-[#5d51e8]/25 transition-transform active:scale-95 cursor-pointer"
+          >
+            {okText}
+          </button>
+        </div>
       </div>
     </div>
   );

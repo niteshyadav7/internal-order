@@ -6,6 +6,7 @@ import Loader from '../atoms/Loader';
 import SearchInput from '../molecules/SearchInput';
 import ProductPreview from '../molecules/ProductPreview';
 import Pagination from '../molecules/Pagination';
+import ShareProductModal from './ShareProductModal';
 
 function formatDateTime(isoString?: string) {
   if (!isoString) return 'N/A';
@@ -128,37 +129,13 @@ export default function ProductsTable({
 }: ProductsTableProps) {
   const allSelected = products.length > 0 && selectedProductIds.length === products.length;
   const [expandedDesigns, setExpandedDesigns] = useState<Set<string>>(new Set());
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [shareProduct, setShareProduct] = useState<Product | null>(null);
+  const copiedId: string | null = null;
 
-  const handleShareProduct = async (product: Product, e: React.MouseEvent) => {
+  const handleShareProduct = (product: Product, e: React.MouseEvent) => {
     e.stopPropagation();
-    const id = product.id;
-    if (!id) return;
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const shareUrl = `${origin}/?product=${encodeURIComponent(id)}`;
-
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `${product.nameEn} - Balaji Textiles`,
-          text: `Check out ${product.nameEn}${product.code ? ` (${product.code})` : ''} at Balaji Textiles!`,
-          url: shareUrl,
-        });
-        return;
-      } catch (err) {
-        // Fallback to clipboard
-      }
-    }
-
-    if (navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        setCopiedId(id);
-        setTimeout(() => setCopiedId(null), 2500);
-      } catch (err) {
-        console.error('Failed to copy link:', err);
-      }
-    }
+    if (!product?.id) return;
+    setShareProduct(product);
   };
 
   const getProductDesignsSummary = (product: Product) => {
@@ -1274,15 +1251,12 @@ export default function ProductsTable({
         </div>
       </div>
 
-      {/* Floating Link Copied Notification */}
-      {copiedId && (
-        <div className="fixed bottom-6 right-6 z-50 bg-slate-900/95 dark:bg-white/95 text-white dark:text-slate-900 px-4 py-3 rounded-2xl shadow-2xl text-xs font-black flex items-center gap-2.5 backdrop-blur-md animate-in fade-in slide-in-from-bottom-3 duration-200">
-          <div className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center">
-            <Check className="w-3 h-3 stroke-[3]" />
-          </div>
-          <span>Product link copied to clipboard! Ready to share.</span>
-        </div>
-      )}
+      {/* Share Cover Photo + Content Modal */}
+      <ShareProductModal
+        product={shareProduct}
+        isOpen={Boolean(shareProduct)}
+        onClose={() => setShareProduct(null)}
+      />
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { X, Check, ChevronLeft, ChevronRight, ShoppingCart, ZoomIn, Share2 } fro
 import { Product, ProductVariant, getPriceRange } from '../../lib/db';
 import { transformImageUrl } from '../../lib/image';
 import InteractiveImageZoomModal from '../ui/InteractiveImageZoomModal';
+import ShareProductModal from './ShareProductModal';
 
 interface ProductDetailSheetProps {
   isOpen: boolean;
@@ -30,35 +31,15 @@ export default function ProductDetailSheet({
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [activeVariant, setActiveVariant] = useState<ProductVariant | null>(null);
   const [showZoomModal, setShowZoomModal] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
   const [zoomStyle, setZoomStyle] = useState<React.CSSProperties>({
     transform: 'scale(1)',
     transformOrigin: 'center center'
   });
 
-  const handleShare = async () => {
+  const handleShare = () => {
     if (!product?.id) return;
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const shareUrl = `${origin}/?product=${encodeURIComponent(product.id)}`;
-
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `${product.nameEn} - Balaji Textiles`,
-          text: `Check out ${product.nameEn}${product.code ? ` (${product.code})` : ''} at Balaji Textiles!`,
-          url: shareUrl
-        });
-        return;
-      } catch (err) {}
-    }
-
-    if (navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
-      } catch (err) {}
-    }
+    setShowShareModal(true);
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -183,12 +164,10 @@ export default function ProductDetailSheet({
         <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
           <button
             onClick={handleShare}
-            className={`w-9 h-9 flex items-center justify-center rounded-full text-white backdrop-blur-md transition-all cursor-pointer shadow-md ${
-              copied ? 'bg-emerald-600' : 'bg-black/40 hover:bg-black/60'
-            }`}
-            title={copied ? "Link copied to clipboard!" : "Share product link"}
+            className="w-9 h-9 flex items-center justify-center rounded-full text-white backdrop-blur-md transition-all cursor-pointer shadow-md bg-black/40 hover:bg-black/60"
+            title="Share product to WhatsApp"
           >
-            {copied ? <Check className="w-4 h-4 text-white" /> : <Share2 className="w-4 h-4" />}
+            <Share2 className="w-4 h-4" />
           </button>
 
           <button
@@ -425,6 +404,14 @@ export default function ProductDetailSheet({
         imageUrl={activeImageUrl || null}
         title={product.nameEn}
         subtitle={`${activeVariant ? `Model: ${activeVariant.name} • ` : ''}${product.code ? `Code: ${product.code} • ` : ''}${product.category}`}
+      />
+
+      {/* Share Cover Photo + Content Modal */}
+      <ShareProductModal
+        product={product}
+        isOpen={showShareModal}
+        onClose={() => setShowShareModal(false)}
+        priceRangePct={priceRangePct}
       />
     </div>
   );

@@ -592,10 +592,10 @@ export default function AdminDashboard() {
   };
 
   useEffect(() => {
-    if (isAdmin && isFirebaseLoaded && auth?.currentUser) {
+    if (isAdmin && isFirebaseLoaded) {
       fetchFields(); // Load fields to resolve custom field IDs to labels
       fetchSettings(); // Load global settings
-      if (activeTab === 'products') {
+      if (activeTab === 'products' || activeTab === 'barcodes') {
         fetchProducts();
       } else if (activeTab === 'fields') {
         fetchFields();
@@ -3535,6 +3535,7 @@ export default function AdminDashboard() {
                   products={productsList}
                   categories={settingsCategories}
                   priceRangePct={globalSettings?.priceRangePct || 5}
+                  loading={loadingProducts}
                 />
               </div>
             )}

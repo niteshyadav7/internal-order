@@ -1,27 +1,18 @@
-'use client';
+import type { Metadata } from 'next';
+import { buildProductMetadata } from '../../lib/productMetadata';
+import ShortProductRedirectClient from './ShortProductRedirectClient';
 
-import { useEffect } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+type ShortProductPageProps = {
+  params: Promise<{ id: string }>;
+};
 
-export default function ShortProductRedirect() {
-  const params = useParams<{ id: string }>();
-  const router = useRouter();
-  const id = params?.id ? decodeURIComponent(params.id) : '';
+export async function generateMetadata({ params }: ShortProductPageProps): Promise<Metadata> {
+  const { id } = await params;
+  return buildProductMetadata(id ? decodeURIComponent(id) : undefined);
+}
 
-  useEffect(() => {
-    if (id) {
-      router.replace(`/?product=${encodeURIComponent(id)}`);
-    } else {
-      router.replace('/');
-    }
-  }, [id, router]);
-
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-zinc-950 text-slate-500">
-      <div className="flex flex-col items-center gap-3">
-        <div className="w-8 h-8 border-3 border-[#5d51e8] border-t-transparent rounded-full animate-spin" />
-        <p className="text-xs font-bold">Redirecting to product...</p>
-      </div>
-    </div>
-  );
+export default async function ShortProductRedirectPage({ params }: ShortProductPageProps) {
+  const { id } = await params;
+  const decodedId = id ? decodeURIComponent(id) : '';
+  return <ShortProductRedirectClient id={decodedId} />;
 }

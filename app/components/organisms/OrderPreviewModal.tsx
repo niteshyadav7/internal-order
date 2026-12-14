@@ -198,23 +198,22 @@ export default function OrderPreviewModal({
             </button>
 
             {isGuest ? (
-              <div className="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <div className="flex-1 flex flex-col gap-2">
                 <button
                   type="button"
-                  onClick={onWhatsAppOrder || onConfirmOrder}
+                  onClick={onConfirmOrder}
                   disabled={items.length === 0}
-                  className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-full bg-[#25D366] hover:bg-[#20ba59] text-white text-xs font-black shadow-lg shadow-[#25D366]/25 transition-all cursor-pointer active:scale-95"
-                >
-                  <MessageCircle className="w-4 h-4 fill-current" />
-                  <span>{lang === 'en' ? 'Order on WhatsApp' : 'व्हाट्सएप पर ऑर्डर करें'}</span>
-                </button>
-                <Link
-                  href="/login"
-                  className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-full bg-[#5d51e8] hover:bg-[#4b3fd3] text-white text-xs font-black shadow-lg shadow-[#5d51e8]/25 transition-all cursor-pointer active:scale-95 text-center"
+                  className="w-full flex items-center justify-center gap-2 py-3.5 px-5 rounded-full bg-gradient-to-r from-[#5d51e8] to-[#4b3fd3] hover:from-[#4b3fd3] hover:to-[#3b2fc3] disabled:opacity-50 text-white text-xs font-black shadow-lg shadow-[#5d51e8]/30 transition-all cursor-pointer active:scale-95"
                 >
                   <User className="w-4 h-4" />
-                  <span>{lang === 'en' ? 'Sign In to Order' : 'लॉग इन करके ऑर्डर करें'}</span>
-                </Link>
+                  <span>{lang === 'en' ? 'Login with Gmail & Submit Order' : 'जीमेल से लॉग इन करके ऑर्डर भेजें'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <p className="text-[10px] font-semibold text-white/50 text-center">
+                  {lang === 'en'
+                    ? 'Sign in with Gmail & fill your details to send this order on WhatsApp'
+                    : 'व्हाट्सएप पर ऑर्डर भेजने के लिए जीमेल से लॉग इन करें और विवरण भरें'}
+                </p>
               </div>
             ) : (
               <button

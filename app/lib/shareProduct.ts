@@ -1,0 +1,218 @@
+import { formatPriceRange, SITE_URL } from './constants';
+import { transformImageUrl } from './image';
+
+export interface ShareableProduct {
+  id?: string;
+  nameEn: string;
+  nameHi?: string;
+  descEn?: string;
+  price: number;
+  unit: string;
+  imageUrl?: string;
+  category: string;
+  code?: string;
+  brand?: string;
+  images?: Array<{ url: string; label?: string }>;
+  variants?: Array<{ inStock?: boolean; isAbandoned?: boolean }>;
+  priceRangePct?: number;
+  minPrice?: number;
+  maxPrice?: number;
+}
+
+export interface ShareMessageOptions {
+  origin?: string;
+  includePrice?: boolean;
+  priceRangePct?: number;
+  customNote?: string;
+}
+
+/**
+ * Resolves the product's Cover Photo URL.
+ * Admin & BulkImport always store the Cover Photo at images[0], falling back to imageUrl.
+ */
+export function getProductCoverImageUrl(product: ShareableProduct): string {
+  const raw =
+    product.images && product.images.length > 0 && product.images[0]?.url
+      ? product.images[0].url
+      : product.imageUrl || '';
+  return raw ? transformImageUrl(raw) : '';
+}
+
+/**
+ * Generates the canonical shareable product URL.
+ */
+export function getProductShareUrl(
+  product: Pick<ShareableProduct, 'id' | 'code'>,
+  origin?: string
+): string {
+  const base = (
+    origin ||
+    (typeof window !== 'undefined' ? window.location.origin : SITE_URL)
+  ).replace(/\/+$/, '');
+  const identifier = product.id || product.code || '';
+  if (!identifier) return base;
+  return `${base}/?product=${encodeURIComponent(identifier)}`;
+}
+
+/**
+ * Generates a WhatsApp-ready promotional caption containing product details + link,
+ * designed for 1-click copy/paste or native image+caption sharing into WhatsApp groups.
+ */
+export function buildProductShareMessage(
+  product: ShareableProduct,
+  options: ShareMessageOptions = {}
+): string {
+  const {
+    origin,
+    includePrice = true,
+    priceRangePct = 5,
+    customNote = '',
+  } = options;
+
+  const shareUrl = getProductShareUrl(product, origin);
+  const lines: string[] = [];
+
+  lines.push('✨ *Balaji Textiles — New Arrival* ✨');
+  if (customNote.trim()) {
+    lines.push(customNote.trim());
+  }
+
+  const titleLine = `📌 *${product.nameEn}*${product.code ? ` (Code: ${product.code})` : ''}`;
+  lines.push(titleLine);
+
+  const metaParts: string[] = [];
+  if (product.category) metaParts.push(`Category: ${product.category}`);
+  if (product.brand) metaParts.push(`Brand: ${product.brand}`);
+  if (metaParts.length > 0) {
+    lines.push(`🏷️ ${metaParts.join(' | ')}`);
+  }
+
+  if (includePrice && product.price > 0) {
+    const pct =
+      product.priceRangePct !== undefined ? product.priceRangePct : priceRangePct;
+    const priceText = formatPriceRange(
+      product.price,
+      pct,
+      product.minPrice,
+      product.maxPrice
+    );
+    lines.push(`💰 Price: ${priceText} / ${product.unit || 'Pcs'}`);
+  }
+
+  const activeVariantsCount = (product.variants || []).filter(
+    (v) => v.inStock !== false && !v.isAbandoned
+  ).length;
+  const totalMediaCount =
+    activeVariantsCount > 0
+      ? activeVariantsCount
+      : product.images && product.images.length > 1
+        ? product.images.length
+        : 0;
+
+  if (totalMediaCount > 1) {
+    lines.push(`🎨 ${totalMediaCount} Designs Available`);
+  }
+
+  lines.push('');
+  lines.push('👇 View all designs & order directly:');
+  lines.push(shareUrl);
+
+  return lines.join('\n');
+}
+
+/**
+ * Fetches the product's cover photo from our same-origin proxy endpoint
+ * (zero CORS issues, WhatsApp-friendly JPEG format).
+ */
+export async function fetchProductCoverBlob(productId: string): Promise<Blob | null> {
+  if (!productId) return null;
+  try {
+    const res = await fetch(`/api/product/${encodeURIComponent(productId)}/cover`, {
+      cache: 'force-cache',
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.type.startsWith('image/')) return null;
+    return blob;
+  } catch (err) {
+    console.warn('Failed to fetch product cover blob:', err);
+    return null;
+  }
+}
+
+/**
+ * Converts a Blob into a File object suitable for Web Share API Level 2 (navigator.share({ files })).
+ */
+export async function fetchProductCoverFile(
+  product: Pick<ShareableProduct, 'id' | 'nameEn' | 'code'>
+): Promise<File | null> {
+  if (!product.id) return null;
+  const blob = await fetchProductCoverBlob(product.id);
+  if (!blob) return null;
+
+  const safeSlug = (product.nameEn || product.code || 'balaji-product')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+
+  const ext = blob.type.includes('png')
+    ? 'png'
+    : blob.type.includes('webp')
+      ? 'webp'
+      : 'jpg';
+  const mime = blob.type || 'image/jpeg';
+
+  return new File([blob], `${safeSlug || 'product'}.${ext}`, { type: mime });
+}
+
+/**
+ * Converts any image blob to PNG (required by Chromium ClipboardItem for images)
+ * and writes it to the system clipboard so desktop WhatsApp Web users can paste directly.
+ */
+export async function copyProductCoverImageToClipboard(productId: string): Promise<boolean> {
+  if (
+    typeof window === 'undefined' ||
+    typeof navigator === 'undefined' ||
+    !navigator.clipboard ||
+    typeof ClipboardItem === 'undefined'
+  ) {
+    return false;
+  }
+
+  const blob = await fetchProductCoverBlob(productId);
+  if (!blob) return false;
+
+  try {
+    let pngBlob: Blob = blob;
+    if (blob.type !== 'image/png') {
+      const bitmapUrl = URL.createObjectURL(blob);
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = reject;
+          el.src = bitmapUrl;
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return false;
+        ctx.drawImage(img, 0, 0);
+        const converted = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob((b) => resolve(b), 'image/png')
+        );
+        if (!converted) return false;
+        pngBlob = converted;
+      } finally {
+        URL.revokeObjectURL(bitmapUrl);
+      }
+    }
+
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+    return true;
+  } catch (err) {
+    console.warn('Clipboard image copy failed:', err);
+    return false;
+  }
+}

@@ -1,20 +1,25 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useState, useEffect, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '../context/AuthContext';
 import AuthLayout from '../components/auth/AuthLayout';
 import LoginForm from '../components/auth/LoginForm';
 import RegisterForm from '../components/auth/RegisterForm';
 import ForgotPasswordForm from '../components/auth/ForgotPasswordForm';
 import Toast, { ToastType } from '../components/ui/Toast';
-import { getTranslation, LangType } from '../lib/translations';
+import { getTranslation, LangType, translations } from '../lib/translations';
+import { sanitizeNextUrl } from '../lib/pendingOrder';
 
 type AuthView = 'LOGIN' | 'REGISTER' | 'FORGOT_PASSWORD';
 
-export default function LoginPage() {
+function LoginPageContent() {
   const { user, loading } = useAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextPath = sanitizeNextUrl(searchParams?.get('next'));
+  const intent = searchParams?.get('intent');
+
   const [view, setView] = useState<AuthView>('LOGIN');
   const [lang, setLang] = useState<LangType>('en');
   const [toast, setToast] = useState<{ message: string; type: ToastType } | null>(null);
@@ -29,18 +34,18 @@ export default function LoginPage() {
     document.title = viewTitles[view] || 'Balaji Textiles - Sign In';
   }, [view]);
 
-  // Redirect if logged in
+  // Redirect if logged in (preserving ?next= shared product URL)
   useEffect(() => {
     if (!loading && user) {
-      router.push('/');
+      router.replace(nextPath);
     }
-  }, [user, loading, router]);
+  }, [user, loading, router, nextPath]);
 
   const showToast = (message: string, type: ToastType) => {
     setToast({ message, type });
   };
 
-  const t = (key: any) => getTranslation(lang, key);
+  const t = (key: keyof typeof translations['en']) => getTranslation(lang, key);
 
   if (loading) {
     return (
@@ -64,6 +69,17 @@ export default function LoginPage() {
   return (
     <>
       <AuthLayout lang={lang} setLang={setLang} t={t}>
+        {intent === 'order' && view === 'LOGIN' && (
+          <div className="mb-4 p-3.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/70 text-center space-y-0.5">
+            <p className="text-xs font-black text-[#5d51e8] dark:text-indigo-300">
+              Your selected items are saved!
+            </p>
+            <p className="text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
+              Sign in with Gmail &amp; fill your details to send your order request on WhatsApp.
+            </p>
+          </div>
+        )}
+
         {view === 'LOGIN' && (
           <LoginForm
             onRegisterClick={() => setView('REGISTER')}
@@ -96,5 +112,19 @@ export default function LoginPage() {
         />
       )}
     </>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-zinc-950">
+          <div className="w-8 h-8 border-3 border-[#5d51e8] border-t-transparent rounded-full animate-spin" />
+        </div>
+      }
+    >
+      <LoginPageContent />
+    </Suspense>
   );
 }

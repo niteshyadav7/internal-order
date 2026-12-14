@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Search, ShoppingCart, Loader2, Check, SlidersHorizontal, RotateCcw, X, ChevronUp, ChevronLeft, ChevronRight, PackageX, Sparkles, Eye, Share2, ZoomIn } from 'lucide-react';
+import { Search, ShoppingCart, Loader2, Check, SlidersHorizontal, RotateCcw, X, ChevronUp, ChevronLeft, ChevronRight, PackageX, Sparkles, Eye, Share2, ZoomIn, Lock, LogIn } from 'lucide-react';
 import { Product, ProductVariant, getPriceRange } from '../../lib/db';
+import { useAuth } from '../../context/AuthContext';
 import ProductPreview from '../molecules/ProductPreview';
 import ProductDetailSheet from './ProductDetailSheet';
+import ShareProductModal from './ShareProductModal';
 import { transformImageUrl } from '../../lib/image';
 import InteractiveImageZoomModal from '../ui/InteractiveImageZoomModal';
 import Loader from '../atoms/Loader';
@@ -41,6 +43,8 @@ function ReelProductCard({
   priceRangePct = 5,
   activeReelIdx,
   readOnly = false,
+  onShareProduct,
+  showSwipeLoginHint = false,
 }: {
   product: Product;
   idx: number;
@@ -59,6 +63,8 @@ function ReelProductCard({
   priceRangePct?: number;
   activeReelIdx: number;
   readOnly?: boolean;
+  onShareProduct: (product: Product) => void;
+  showSwipeLoginHint?: boolean;
 }) {
   const [activeImgIdx, setActiveImgIdx] = useState(0);
   const touchStartX = useRef(0);
@@ -81,33 +87,12 @@ function ReelProductCard({
     visibleVariants.find(v => v.imageIndex === activeImgIdx) || visibleVariants[0] || undefined;
 
   const isSelected = selectedIds.has((product.id || '') + '|' + (activeVariant?.name || ''));
-  const [copied, setCopied] = useState(false);
   const [showZoomModal, setShowZoomModal] = useState(false);
 
-  const handleShare = async (e: React.MouseEvent) => {
+  const handleShare = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!product?.id) return;
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const shareUrl = `${origin}/?product=${encodeURIComponent(product.id)}`;
-
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `${product.nameEn} - Balaji Textiles`,
-          text: `Check out ${product.nameEn}${product.code ? ` (${product.code})` : ''} at Balaji Textiles!`,
-          url: shareUrl
-        });
-        return;
-      } catch (err) {}
-    }
-
-    if (navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
-      } catch (err) {}
-    }
+    onShareProduct(product);
   };
 
   // Touch handlers for horizontal swipe
@@ -372,7 +357,7 @@ function ReelProductCard({
               className="p-3.5 rounded-2xl bg-white/10 hover:bg-white/20 backdrop-blur-md text-white border border-white/15 transition-all active:scale-90 cursor-pointer flex-shrink-0"
               title="Share Product"
             >
-              {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4" />}
+              <Share2 className="w-4 h-4" />
             </button>
             {isWeb && (
               <button
@@ -415,7 +400,7 @@ function ReelProductCard({
               className="p-3.5 rounded-2xl bg-white/10 hover:bg-white/20 backdrop-blur-md text-white border border-white/15 transition-all active:scale-90 cursor-pointer flex-shrink-0"
               title="Share Product"
             >
-              {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4" />}
+              <Share2 className="w-4 h-4" />
             </button>
             {isWeb && (
               <button
@@ -430,6 +415,13 @@ function ReelProductCard({
                 <ZoomIn className="w-4 h-4 text-white" />
               </button>
             )}
+          </div>
+        )}
+
+        {showSwipeLoginHint && (
+          <div className="mt-2.5 flex items-center justify-center gap-1 text-[10px] font-bold text-white/60 pointer-events-none">
+            <ChevronUp className="w-3.5 h-3.5 animate-bounce" />
+            <span>Swipe up to sign in with Gmail &amp; see full catalog</span>
           </div>
         )}
       </div>
@@ -470,6 +462,9 @@ interface ClientProductGridProps {
   onFlagStock?: (product: Product) => void;
   flaggingProductId?: string | null;
   initialProductId?: string;
+  singleProductMode?: boolean;
+  onRequireLogin?: (intent?: 'browse' | 'order') => void;
+  sharedProductNotFound?: boolean;
 }
 
 // Hook for detecting mobile viewport
@@ -506,37 +501,37 @@ export default function ClientProductGrid({
   readOnly = false,
   onFlagStock,
   flaggingProductId = null,
-  initialProductId
+  initialProductId,
+  singleProductMode = false,
+  onRequireLogin,
+  sharedProductNotFound = false,
 }: ClientProductGridProps) {
+  const { signInWithGoogle } = useAuth();
   const isMobile = useIsMobile();
   const [visibleCount, setVisibleCount] = useState(12);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
-  const [gridCopiedId, setGridCopiedId] = useState<string | null>(null);
+  const [shareModalProduct, setShareModalProduct] = useState<Product | null>(null);
+  const [googleGateLoading, setGoogleGateLoading] = useState(false);
+  const [googleGateError, setGoogleGateError] = useState<string | null>(null);
 
-  const handleShareProduct = async (product: Product, e: React.MouseEvent) => {
+  const handleGoogleGateLogin = async () => {
+    setGoogleGateLoading(true);
+    setGoogleGateError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err: any) {
+      if (err?.code !== 'auth/popup-closed-by-user') {
+        setGoogleGateError(err?.message || 'Google Sign-In failed. Please use the Login page.');
+      }
+    } finally {
+      setGoogleGateLoading(false);
+    }
+  };
+
+  const handleShareProduct = (product: Product, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!product?.id) return;
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const shareUrl = `${origin}/?product=${encodeURIComponent(product.id)}`;
-
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `${product.nameEn} - Balaji Textiles`,
-          text: `Check out ${product.nameEn}${product.code ? ` (${product.code})` : ''} at Balaji Textiles!`,
-          url: shareUrl
-        });
-        return;
-      } catch (err) {}
-    }
-
-    if (navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        setGridCopiedId(product.id);
-        setTimeout(() => setGridCopiedId(null), 2500);
-      } catch (err) {}
-    }
+    setShareModalProduct(product);
   };
 
   // States for detail modal
@@ -602,48 +597,58 @@ export default function ClientProductGrid({
     }
   }, [products, absoluteMinPrice, absoluteMaxPrice]);
 
-  // Combined product filtering logic
-  const finalFilteredProducts = products.filter(product => {
-    const name = lang === 'en' ? product.nameEn : product.nameHi;
-    const desc = lang === 'en' ? product.descEn : product.descHi;
-    const q = searchQuery.toLowerCase().trim();
-    const matchesSearch =
-      !q ||
-      name.toLowerCase().includes(q) ||
-      desc.toLowerCase().includes(q) ||
-      product.category.toLowerCase().includes(q) ||
-      (product.code && product.code.toLowerCase().includes(q)) ||
-      (product.design && product.design.toLowerCase().includes(q)) ||
-      (product.brand && product.brand.toLowerCase().includes(q));
-    const matchesCategory =
-      selectedCategory === 'All' ||
-      product.category.toLowerCase() === selectedCategory.toLowerCase();
-    const matchesPrice = product.price >= minPriceFilter && product.price <= priceFilter;
-    return matchesSearch && matchesCategory && matchesPrice;
-  });
+  // Combined product filtering logic (memoized to prevent unstable array refs & scroll resets)
+  const finalFilteredProducts = useMemo(() => {
+    if (singleProductMode) {
+      return products;
+    }
+    return products.filter(product => {
+      const name = lang === 'en' ? product.nameEn : product.nameHi;
+      const desc = lang === 'en' ? product.descEn : product.descHi;
+      const q = searchQuery.toLowerCase().trim();
+      const matchesSearch =
+        !q ||
+        name.toLowerCase().includes(q) ||
+        desc.toLowerCase().includes(q) ||
+        product.category.toLowerCase().includes(q) ||
+        (product.code && product.code.toLowerCase().includes(q)) ||
+        (product.design && product.design.toLowerCase().includes(q)) ||
+        (product.brand && product.brand.toLowerCase().includes(q));
+      const matchesCategory =
+        selectedCategory === 'All' ||
+        product.category.toLowerCase() === selectedCategory.toLowerCase();
+      const matchesPrice = product.price >= minPriceFilter && product.price <= priceFilter;
+      return matchesSearch && matchesCategory && matchesPrice;
+    });
+  }, [singleProductMode, products, lang, searchQuery, selectedCategory, minPriceFilter, priceFilter]);
 
-  // Focus / open targeted product from shared deep link
+  // Focus / open targeted product from shared deep link ONCE (never resets scroll on subsequent re-renders)
   useEffect(() => {
-    if (!initialProductId) return;
+    if (!initialProductId) {
+      initialOpenedRef.current = null;
+      return;
+    }
+    if (initialOpenedRef.current === initialProductId) return;
+    if (finalFilteredProducts.length === 0) return;
+
+    const matchIdx = finalFilteredProducts.findIndex(
+      p => p.id === initialProductId || (p.code && p.code.toLowerCase() === initialProductId.toLowerCase())
+    );
+    if (matchIdx === -1) return;
+
+    initialOpenedRef.current = initialProductId;
 
     if (isMobile) {
       if (reelsContainerRef.current) {
-        reelsContainerRef.current.scrollTop = 0;
+        const slideHeight = reelsContainerRef.current.clientHeight || window.innerHeight;
+        reelsContainerRef.current.scrollTop = matchIdx * slideHeight;
       }
-      setActiveReelIdx(0);
-    } else {
-      if (initialOpenedRef.current !== initialProductId && finalFilteredProducts.length > 0) {
-        const match = finalFilteredProducts.find(
-          p => p.id === initialProductId || (p.code && p.code.toLowerCase() === initialProductId.toLowerCase())
-        );
-        if (match) {
-          initialOpenedRef.current = initialProductId;
-          setDetailProduct(match);
-          setIsDetailOpen(true);
-        }
-      }
+      setActiveReelIdx(matchIdx);
+    } else if (!singleProductMode) {
+      setDetailProduct(finalFilteredProducts[matchIdx]);
+      setIsDetailOpen(true);
     }
-  }, [initialProductId, isMobile, finalFilteredProducts]);
+  }, [initialProductId, isMobile, finalFilteredProducts, singleProductMode]);
 
   // Predictive prefetching for smooth reels navigation and variant selection
   useEffect(() => {
@@ -728,16 +733,20 @@ export default function ClientProductGrid({
     if (!container) return;
     const scrollTop = container.scrollTop;
     const height = container.clientHeight;
-    const idx = Math.round(scrollTop / height);
+    if (!height) return;
 
-    const active = Math.min(idx, finalFilteredProducts.length - 1);
+    const maxIdx = singleProductMode
+      ? finalFilteredProducts.length // Includes Slide 1 = Gmail Login Gate
+      : Math.max(0, finalFilteredProducts.length - 1);
+    const idx = Math.round(scrollTop / height);
+    const active = Math.max(0, Math.min(idx, maxIdx));
     setActiveReelIdx(active);
 
-    // Trigger loading next batch when close to the bottom
-    if (active >= finalFilteredProducts.length - 3 && hasMore && onLoadMore) {
+    // Trigger loading next batch when close to the bottom (full catalog mode only)
+    if (!singleProductMode && active >= finalFilteredProducts.length - 3 && hasMore && onLoadMore) {
       onLoadMore();
     }
-  }, [finalFilteredProducts.length, hasMore, onLoadMore]);
+  }, [finalFilteredProducts.length, hasMore, onLoadMore, singleProductMode]);
 
   // Helper: get product image URL
   const getProductImageUrl = (product: Product): string => {
@@ -762,54 +771,76 @@ export default function ClientProductGrid({
 
     return (
       <>
-        {/* ── Always Open Top Mobile Bar (Search Bar, Filter Button, Counter) ── */}
-        <div className="fixed top-16 left-3.5 right-3.5 z-45 flex items-center gap-2">
-          {/* Always-Open Search Input Bar */}
-          <div className="flex-1 flex items-center gap-2 bg-black/65 backdrop-blur-2xl border border-cyan-500/35 hover:border-cyan-400 focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-500/25 px-3.5 py-2.5 rounded-2xl shadow-2xl transition-all">
-            <Search className="w-4 h-4 text-cyan-400 flex-shrink-0" />
-            <input
-              type="text"
-              placeholder={lang === 'en' ? 'Search saree code, design, name...' : 'साड़ी कोड, डिजाइन या नाम खोजें...'}
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              className="w-full bg-transparent text-white text-xs font-bold placeholder-white/40 outline-none"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => onSearchChange('')}
-                className="p-1 rounded-full text-white/50 hover:text-white active:scale-90 transition-transform"
-                title="Clear search"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+        {/* ── Top Mobile Bar: Single-Product Guest Banner OR Full Search/Filter/Counter ── */}
+        {singleProductMode ? (
+          <div className="fixed top-16 left-3.5 right-3.5 z-45 flex items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1.5 bg-black/70 backdrop-blur-2xl border border-white/15 px-3 py-2 rounded-2xl shadow-xl">
+              <Sparkles className="w-3.5 h-3.5 text-amber-300 flex-shrink-0" />
+              <span className="text-[11px] font-black text-white">Shared Product</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleGoogleGateLogin}
+              disabled={googleGateLoading}
+              className="inline-flex items-center gap-1.5 bg-white text-slate-900 hover:bg-slate-100 px-3.5 py-2 rounded-2xl text-[11px] font-black shadow-xl active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+            >
+              {googleGateLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#5d51e8]" />
+              ) : (
+                <LogIn className="w-3.5 h-3.5 text-[#5d51e8]" />
+              )}
+              <span>Sign in with Gmail</span>
+            </button>
           </div>
+        ) : (
+          <div className="fixed top-16 left-3.5 right-3.5 z-45 flex items-center gap-2">
+            {/* Always-Open Search Input Bar */}
+            <div className="flex-1 flex items-center gap-2 bg-black/65 backdrop-blur-2xl border border-cyan-500/35 hover:border-cyan-400 focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-500/25 px-3.5 py-2.5 rounded-2xl shadow-2xl transition-all">
+              <Search className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+              <input
+                type="text"
+                placeholder={lang === 'en' ? 'Search saree code, design, name...' : 'साड़ी कोड, डिजाइन या नाम खोजें...'}
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                className="w-full bg-transparent text-white text-xs font-bold placeholder-white/40 outline-none"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => onSearchChange('')}
+                  className="p-1 rounded-full text-white/50 hover:text-white active:scale-90 transition-transform"
+                  title="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
 
-          {/* Filter Toggle Button */}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowFiltersPanel(prev => !prev);
-              triggerHaptic('light');
-            }}
-            className={`w-10 h-10 rounded-2xl flex flex-col items-center justify-center border transition-all active:scale-90 shadow-xl cursor-pointer flex-shrink-0 relative ${showFiltersPanel
-                ? 'bg-gradient-to-tr from-[#8b5cf6] to-[#6366f1] border-[#8b5cf6] text-white shadow-purple-500/30'
-                : 'bg-black/65 backdrop-blur-2xl border-purple-500/35 text-purple-200 hover:text-white'
-              }`}
-            title="Filter category & price"
-          >
-            {showFiltersPanel ? <X className="w-4 h-4 stroke-[2.5]" /> : <SlidersHorizontal className="w-4 h-4 stroke-[2.5]" />}
-            <span className="text-[6px] font-black uppercase tracking-tight leading-none">Filter</span>
-            {isFilterActive && !showFiltersPanel && (
-              <div className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-purple-400 rounded-full border-2 border-black animate-pulse" />
-            )}
-          </button>
+            {/* Filter Toggle Button */}
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowFiltersPanel(prev => !prev);
+                triggerHaptic('light');
+              }}
+              className={`w-10 h-10 rounded-2xl flex flex-col items-center justify-center border transition-all active:scale-90 shadow-xl cursor-pointer flex-shrink-0 relative ${showFiltersPanel
+                  ? 'bg-gradient-to-tr from-[#8b5cf6] to-[#6366f1] border-[#8b5cf6] text-white shadow-purple-500/30'
+                  : 'bg-black/65 backdrop-blur-2xl border-purple-500/35 text-purple-200 hover:text-white'
+                }`}
+              title="Filter category & price"
+            >
+              {showFiltersPanel ? <X className="w-4 h-4 stroke-[2.5]" /> : <SlidersHorizontal className="w-4 h-4 stroke-[2.5]" />}
+              <span className="text-[6px] font-black uppercase tracking-tight leading-none">Filter</span>
+              {isFilterActive && !showFiltersPanel && (
+                <div className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-purple-400 rounded-full border-2 border-black animate-pulse" />
+              )}
+            </button>
 
-          {/* Product Counter */}
-          <div className="bg-black/65 backdrop-blur-2xl text-amber-200 text-[10px] font-black px-2.5 py-2.5 rounded-2xl border border-amber-400/30 shadow-xl tabular-nums flex-shrink-0">
-            {activeReelIdx + 1}/{finalFilteredProducts.length}
+            {/* Product Counter */}
+            <div className="bg-black/65 backdrop-blur-2xl text-amber-200 text-[10px] font-black px-2.5 py-2.5 rounded-2xl border border-amber-400/30 shadow-xl tabular-nums flex-shrink-0">
+              {Math.min(activeReelIdx + 1, finalFilteredProducts.length)}/{finalFilteredProducts.length}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* ── Filter Bottom Sheet (slides up on tap, swipe-to-dismiss) ── */}
         {showFiltersPanel && (
@@ -989,15 +1020,31 @@ export default function ClientProductGrid({
 
             {/* Title & Description */}
             <h3 className="text-lg font-black text-white tracking-tight mb-2">
-              {lang === 'en' ? 'No Matching Products Found' : 'कोई उत्पाद नहीं मिला'}
+              {singleProductMode
+                ? 'Shared Product Unavailable'
+                : (lang === 'en' ? 'No Matching Products Found' : 'कोई उत्पाद नहीं मिला')}
             </h3>
             <p className="text-xs font-extrabold text-white/50 leading-relaxed max-w-xs mb-6">
-              {searchQuery ? (
+              {singleProductMode ? (
+                <>This product link may be out of stock, removed, or invalid. Sign in with Gmail to explore our live catalog.</>
+              ) : searchQuery ? (
                 <>We couldn't find anything matching <span className="text-cyan-300 font-extrabold">"{searchQuery}"</span>. Try checking for typos or searching by saree code, design name, or category.</>
               ) : (
                 <>No products match your current filters. Try resetting category or price range.</>
               )}
             </p>
+
+            {singleProductMode && (
+              <button
+                type="button"
+                onClick={handleGoogleGateLogin}
+                disabled={googleGateLoading}
+                className="mb-6 px-6 py-3 rounded-full bg-white text-slate-900 font-black text-xs shadow-lg flex items-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+              >
+                {googleGateLoading ? <Loader2 className="w-4 h-4 animate-spin text-[#5d51e8]" /> : <LogIn className="w-4 h-4 text-[#5d51e8]" />}
+                <span>Continue with Gmail</span>
+              </button>
+            )}
 
             {/* Action Buttons */}
             <div className="flex flex-wrap items-center justify-center gap-3 mb-8">
@@ -1097,9 +1144,86 @@ export default function ClientProductGrid({
                   priceRangePct={priceRangePct}
                   activeReelIdx={activeReelIdx}
                   readOnly={readOnly}
+                  onShareProduct={(p) => setShareModalProduct(p)}
+                  showSwipeLoginHint={singleProductMode && idx === 0}
                 />
               );
             })}
+
+            {/* Slide 1 (Guest Single-Product Mode): Scroll-Up Gmail Login Gate */}
+            {singleProductMode && (
+              <div
+                className="relative w-full flex-shrink-0 bg-gradient-to-b from-zinc-950 via-indigo-950/50 to-black flex flex-col items-center justify-center px-6 text-center"
+                style={{
+                  height: '100dvh',
+                  scrollSnapAlign: 'start',
+                  scrollSnapStop: 'always',
+                }}
+              >
+                <div className="max-w-sm w-full bg-zinc-900/85 backdrop-blur-2xl border border-white/10 rounded-[2.2rem] p-7 shadow-2xl space-y-5">
+                  <div className="mx-auto w-16 h-16 rounded-3xl bg-gradient-to-tr from-[#5d51e8] to-purple-600 text-white flex items-center justify-center shadow-lg shadow-[#5d51e8]/30">
+                    <Lock className="w-8 h-8" />
+                  </div>
+                  <div className="space-y-2">
+                    <h3 className="text-xl font-black text-white leading-tight">
+                      Sign in with Gmail to Explore More
+                    </h3>
+                    <p className="text-xs font-semibold text-white/60 leading-relaxed">
+                      Log in with your Google (Gmail) account to scroll through the full Balaji Textiles catalog and submit wholesale order requests.
+                    </p>
+                  </div>
+
+                  {googleGateError && (
+                    <p className="text-[11px] font-bold text-rose-400 bg-rose-950/40 border border-rose-800/50 rounded-xl px-3 py-2">
+                      {googleGateError}
+                    </p>
+                  )}
+
+                  <div className="space-y-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleGoogleGateLogin}
+                      disabled={googleGateLoading}
+                      className="w-full bg-white hover:bg-slate-100 text-slate-900 font-black text-sm py-3.5 px-5 rounded-full shadow-lg flex items-center justify-center gap-3 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
+                    >
+                      {googleGateLoading ? (
+                        <Loader2 className="w-5 h-5 animate-spin text-[#5d51e8]" />
+                      ) : (
+                        <svg className="w-5 h-5 flex-shrink-0" viewBox="0 0 24 24">
+                          <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4" />
+                          <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853" />
+                          <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05" />
+                          <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335" />
+                        </svg>
+                      )}
+                      <span>Continue with Gmail</span>
+                    </button>
+
+                    {onRequireLogin && (
+                      <button
+                        type="button"
+                        onClick={() => onRequireLogin('browse')}
+                        className="w-full py-2.5 px-4 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white/85 text-xs font-extrabold transition-all active:scale-95 cursor-pointer"
+                      >
+                        Open Login Page
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (reelsContainerRef.current) {
+                          reelsContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+                        }
+                      }}
+                      className="w-full py-2 text-[11px] font-bold text-white/50 hover:text-white transition-colors cursor-pointer"
+                    >
+                      ↑ Back to Shared Product
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1145,16 +1269,61 @@ export default function ClientProductGrid({
             </div>
           </div>
         )}
+        {/* Share Cover Photo + Content Modal (Mobile) */}
+        <ShareProductModal
+          product={shareModalProduct}
+          isOpen={Boolean(shareModalProduct)}
+          onClose={() => setShareModalProduct(null)}
+          priceRangePct={priceRangePct}
+        />
       </>
     );
   }
 
   // ──────────────────────────────────────────────
-  // DESKTOP GRID VIEW (unchanged)
+  // DESKTOP GRID VIEW
   // ──────────────────────────────────────────────
   return (
     <>
-      {/* User Welcome Block & Search */}
+      {/* Header Block: Single-Product Guest Banner OR Full Catalog Search & Filters */}
+      {singleProductMode ? (
+        <div className="bg-gradient-to-br from-[#5d51e8]/10 via-purple-500/5 to-transparent border border-[#5d51e8]/20 rounded-2xl sm:rounded-3xl p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+          <div className="text-left space-y-1">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#5d51e8]/10 text-[#5d51e8] text-[10px] font-black uppercase tracking-wider">
+              <Sparkles className="w-3 h-3" />
+              <span>Shared Product View</span>
+            </div>
+            <h2 className="text-lg sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
+              Sign in with Gmail to Explore Full Catalog
+            </h2>
+            <p className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
+              {sharedProductNotFound
+                ? 'This shared product could not be found. Sign in to browse all available Balaji Textiles designs.'
+                : 'You are viewing a shared product link. Sign in with Gmail to scroll all designs and place orders.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={handleGoogleGateLogin}
+              disabled={googleGateLoading}
+              className="inline-flex items-center gap-2.5 px-5 py-3 rounded-full bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 hover:border-[#5d51e8] text-slate-800 dark:text-white text-xs font-black shadow-md active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+            >
+              {googleGateLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#5d51e8]" />
+              ) : (
+                <svg className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24">
+                  <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4" />
+                  <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853" />
+                  <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05" />
+                  <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335" />
+                </svg>
+              )}
+              <span>Continue with Gmail</span>
+            </button>
+          </div>
+        </div>
+      ) : (
       <div className="bg-gradient-to-br from-[#5d51e8]/10 via-[#5d51e8]/5 to-transparent border border-[#5d51e8]/15 rounded-2xl sm:rounded-3xl p-4 sm:p-8 space-y-5 sm:space-y-6 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="text-left space-y-1 sm:space-y-1.5">
@@ -1317,6 +1486,7 @@ export default function ClientProductGrid({
           </div>
         </div>
       </div>
+      )}
 
       {loading ? (
         <Loader variant="skeleton-grid" />
@@ -1358,16 +1528,10 @@ export default function ClientProductGrid({
                     <button
                       type="button"
                       onClick={(e) => handleShareProduct(product, e)}
-                      className={`absolute top-4 left-4 w-7 h-7 rounded-full text-white backdrop-blur-md flex items-center justify-center transition-all z-20 cursor-pointer shadow-md ${
-                        gridCopiedId === product.id ? 'bg-emerald-600' : 'bg-black/40 hover:bg-black/60'
-                      }`}
-                      title={gridCopiedId === product.id ? "Link copied!" : "Share product link"}
+                      className="absolute top-4 left-4 w-7 h-7 rounded-full text-white backdrop-blur-md flex items-center justify-center transition-all z-20 cursor-pointer shadow-md bg-black/40 hover:bg-black/60"
+                      title="Share product to WhatsApp"
                     >
-                      {gridCopiedId === product.id ? (
-                        <Check className="w-3.5 h-3.5 text-white" />
-                      ) : (
-                        <Share2 className="w-3.5 h-3.5" />
-                      )}
+                      <Share2 className="w-3.5 h-3.5" />
                     </button>
                     {!readOnly && (
                       <div className={`absolute top-4 right-4 w-7 h-7 rounded-full flex items-center justify-center border-2 transition-all z-10 ${isSelected
@@ -1525,15 +1689,13 @@ export default function ClientProductGrid({
         </div>
       )}
 
-      {/* Floating Link Copied Notification */}
-      {gridCopiedId && (
-        <div className="fixed bottom-20 right-6 z-50 bg-slate-900/95 dark:bg-white/95 text-white dark:text-slate-900 px-4 py-3 rounded-2xl shadow-2xl text-xs font-black flex items-center gap-2.5 backdrop-blur-md animate-in fade-in slide-in-from-bottom-3 duration-200">
-          <div className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center">
-            <Check className="w-3 h-3 stroke-[3]" />
-          </div>
-          <span>Product link copied to clipboard!</span>
-        </div>
-      )}
+      {/* Share Cover Photo + Content Modal (Desktop) */}
+      <ShareProductModal
+        product={shareModalProduct}
+        isOpen={Boolean(shareModalProduct)}
+        onClose={() => setShareModalProduct(null)}
+        priceRangePct={priceRangePct}
+      />
     </>
   );
 }

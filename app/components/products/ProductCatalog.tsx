@@ -38,6 +38,15 @@ import {
   getPriceRange
 } from '../../lib/db';
 import { getTranslation, LangType } from '../../lib/translations';
+import {
+  CART_STORAGE_KEY,
+  PendingOrderItemSnapshot,
+  savePendingOrderFlow,
+  loadPendingOrderFlow,
+  clearPendingOrderFlow,
+  buildOrderWhatsAppUrl,
+} from '../../lib/pendingOrder';
+import { getProductShareUrl } from '../../lib/shareProduct';
 import ConfirmModal from '../ui/ConfirmModal';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState, AppDispatch } from '../../store/store';
@@ -323,9 +332,19 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
   const searchParams = useSearchParams();
   const targetProductId = searchParams ? (searchParams.get('product') || searchParams.get('p')) : null;
   const [sharedTargetProduct, setSharedTargetProduct] = useState<Product | null>(null);
+  const [loadingSharedProduct, setLoadingSharedProduct] = useState<boolean>(Boolean(targetProductId));
+  const [sharedProductNotFound, setSharedProductNotFound] = useState<boolean>(false);
   const [lang, setLang] = useState<LangType>('en');
   const { user, profileName, userProfile, refreshProfile, logout } = useAuth();
   const isVisitorGuest = isGuest || !user;
+  const isSingleProductGuestMode = isVisitorGuest && Boolean(targetProductId);
+
+  const buildLoginUrl = (intent?: 'browse' | 'order') => {
+    const nextPath = targetProductId ? `/?product=${encodeURIComponent(targetProductId)}` : '/';
+    const params = new URLSearchParams({ next: nextPath });
+    if (intent) params.set('intent', intent);
+    return `/login?${params.toString()}`;
+  };
 
   const [showSignOutModal, setShowSignOutModal] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
@@ -384,23 +403,34 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
   const [selectedVariants, setSelectedVariants] = useState<Record<string, { variantName?: string; imageUrl?: string }>>({});
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
+  const [lastOrderWhatsAppUrl, setLastOrderWhatsAppUrl] = useState<string | null>(null);
 
   // Fetch shared product by ID or code if not present in initial batch
   useEffect(() => {
-    if (!targetProductId) return;
+    if (!targetProductId) {
+      setLoadingSharedProduct(false);
+      setSharedProductNotFound(false);
+      return;
+    }
     const pid: string = targetProductId;
 
-    // 1. Check if already present in Redux products
-    const match = products.find(
-      p => p.id === pid || (p.code && p.code.toLowerCase() === pid.toLowerCase())
-    );
-    if (match) {
-      setSharedTargetProduct(match);
-      return;
+    // 1. Check if already present in Redux products (only when not isolated in guest single-product mode)
+    if (!isSingleProductGuestMode) {
+      const match = products.find(
+        p => p.id === pid || (p.code && p.code.toLowerCase() === pid.toLowerCase())
+      );
+      if (match) {
+        setSharedTargetProduct(match);
+        setLoadingSharedProduct(false);
+        setSharedProductNotFound(false);
+        return;
+      }
     }
 
     // 2. Otherwise fetch from public server API
     let isMounted = true;
+    setLoadingSharedProduct(true);
+    setSharedProductNotFound(false);
     async function fetchSharedProduct(idToFetch: string) {
       try {
         const res = await fetch(`/api/product/${encodeURIComponent(idToFetch)}`);
@@ -408,20 +438,33 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
           const json = await res.json();
           if (json.success && json.product && isMounted) {
             setSharedTargetProduct(json.product);
+            setSharedProductNotFound(false);
+            return;
           }
+        }
+        if (isMounted) {
+          setSharedTargetProduct(null);
+          setSharedProductNotFound(true);
         }
       } catch (err) {
         console.error('Failed to load shared target product:', err);
+        if (isMounted) {
+          setSharedProductNotFound(true);
+        }
+      } finally {
+        if (isMounted) {
+          setLoadingSharedProduct(false);
+        }
       }
     }
     fetchSharedProduct(pid);
     return () => { isMounted = false; };
-  }, [targetProductId, products]);
+  }, [targetProductId, products, isSingleProductGuestMode]);
 
   // Restore cart on mount (preserves selections if user navigates or signs in)
   useEffect(() => {
     try {
-      const savedCart = sessionStorage.getItem('balaji_catalog_cart');
+      const savedCart = sessionStorage.getItem(CART_STORAGE_KEY);
       if (savedCart) {
         const parsed = JSON.parse(savedCart);
         if (parsed.selectedIds && Array.isArray(parsed.selectedIds)) {
@@ -438,21 +481,43 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
   useEffect(() => {
     try {
       if (selectedIds.size > 0) {
-        sessionStorage.setItem('balaji_catalog_cart', JSON.stringify({
+        sessionStorage.setItem(CART_STORAGE_KEY, JSON.stringify({
           selectedIds: Array.from(selectedIds),
           selectedVariants
         }));
       } else {
-        sessionStorage.removeItem('balaji_catalog_cart');
+        sessionStorage.removeItem(CART_STORAGE_KEY);
       }
     } catch (e) {}
   }, [selectedIds, selectedVariants]);
+
+  // Visible products pool: guests on a shared link ONLY see that single product; logged-in users see full catalog
+  const baseVisibleProducts = useMemo(() => {
+    if (isSingleProductGuestMode) {
+      if (!sharedTargetProduct) return [];
+      const isAllowed =
+        sharedTargetProduct.inStock !== false &&
+        !sharedTargetProduct.isAbandoned &&
+        (!sharedTargetProduct.approvalStatus || sharedTargetProduct.approvalStatus === 'approved');
+      return isAllowed ? [sharedTargetProduct] : [];
+    }
+
+    const list = sharedTargetProduct && !products.some(p => p.id === sharedTargetProduct.id)
+      ? [sharedTargetProduct, ...products]
+      : products;
+
+    return list.filter(product =>
+      product.inStock !== false &&
+      !product.isAbandoned &&
+      (!product.approvalStatus || product.approvalStatus === 'approved')
+    );
+  }, [isSingleProductGuestMode, products, sharedTargetProduct]);
 
   const previewItems = useMemo(() => {
     const list: OrderPreviewItem[] = [];
     selectedIds.forEach(cartKey => {
       const [id, variantName] = cartKey.split('|');
-      const product = products.find(p => p.id === id && (!p.approvalStatus || p.approvalStatus === 'approved'));
+      const product = baseVisibleProducts.find(p => p.id === id && (!p.approvalStatus || p.approvalStatus === 'approved'));
       if (product) {
         const details = selectedVariants[cartKey];
         list.push({
@@ -464,7 +529,17 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
       }
     });
     return list;
-  }, [selectedIds, products, selectedVariants]);
+  }, [selectedIds, baseVisibleProducts, selectedVariants]);
+
+  // Auto-resume order preview when an already-approved user returns from /login?intent=order
+  useEffect(() => {
+    if (isVisitorGuest || loading || selectedIds.size === 0 || baseVisibleProducts.length === 0) return;
+    const pending = loadPendingOrderFlow();
+    if (pending?.pendingSubmit) {
+      clearPendingOrderFlow();
+      setShowPreviewModal(true);
+    }
+  }, [isVisitorGuest, loading, selectedIds.size, baseVisibleProducts.length]);
 
   const [activeView, setActiveView] = useState<'products' | 'orders' | 'profile'>('products');
   
@@ -563,14 +638,15 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
     }
   };
 
-  // Load products from database paginated
+  // Load products from database (skipped in guest single-product mode so only the shared item loads)
   useEffect(() => {
-    // Initial cache hydrate
     if (typeof window !== 'undefined') {
       try {
-        const cachedProds = localStorage.getItem('cached_catalog_products');
-        if (cachedProds) {
-          dispatch(setLocalCachedProducts(JSON.parse(cachedProds)));
+        if (!isSingleProductGuestMode) {
+          const cachedProds = localStorage.getItem('cached_catalog_products');
+          if (cachedProds) {
+            dispatch(setLocalCachedProducts(JSON.parse(cachedProds)));
+          }
         }
         const cachedSettings = localStorage.getItem('cached_global_settings');
         if (cachedSettings) {
@@ -578,9 +654,11 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
         }
       } catch (e) {}
     }
-    dispatch(fetchProductsThunk());
+    if (!isSingleProductGuestMode) {
+      dispatch(fetchProductsThunk());
+    }
     dispatch(loadGlobalSettingsThunk());
-  }, [dispatch]);
+  }, [dispatch, isSingleProductGuestMode]);
 
   const handleLoadMoreProducts = () => {
     if (loadingMore || !hasMore || !lastVisible) return;
@@ -643,45 +721,52 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
     });
   };
 
-  const handleWhatsAppGuestOrder = () => {
-    if (selectedIds.size === 0) return;
-
-    const itemsSummary: string[] = [];
-    selectedIds.forEach((cartKey, idx) => {
+  const buildOrderSnapshots = (): PendingOrderItemSnapshot[] => {
+    const snapshots: PendingOrderItemSnapshot[] = [];
+    selectedIds.forEach(cartKey => {
       const [id, variantName] = cartKey.split('|');
-      const product = products.find(p => p.id === id && (!p.approvalStatus || p.approvalStatus === 'approved'));
+      const product = baseVisibleProducts.find(p => p.id === id && (!p.approvalStatus || p.approvalStatus === 'approved'));
       if (product) {
         const details = selectedVariants[cartKey];
         const variant = details?.variantName || variantName;
-        const matchingVariant = product.variants?.find(v => 
+        const matchingVariant = product.variants?.find(v =>
           (variant && (v.name === variant || v.designNo === variant)) ||
           (details?.imageUrl && v.imageIndex !== undefined && product.images?.[v.imageIndex]?.url === details.imageUrl)
         );
         const designNo = matchingVariant?.designNo?.trim() || product.design?.trim() || variant || 'Standard';
-        const price = getPriceRange(
-          product.price, 
-          product.priceRangePct !== undefined ? product.priceRangePct : (globalSettings?.priceRangePct || 5), 
-          (product as any).minPrice, 
-          (product as any).maxPrice
-        );
-        itemsSummary.push(
-          `${itemsSummary.length + 1}. *${product.nameEn}*${product.code ? ` (Code: ${product.code})` : ''}\n   • Selected Design: ${designNo}\n   • Price: ${price} / ${product.unit}`
-        );
+        snapshots.push({
+          cartKey,
+          productId: product.id || id,
+          nameEn: product.nameEn,
+          code: product.code || undefined,
+          designNo,
+          variantName: variant || undefined,
+          price: product.price,
+          unit: product.unit,
+          priceRangePct: product.priceRangePct,
+          minPrice: (product as any).minPrice,
+          maxPrice: (product as any).maxPrice,
+          imageUrl: details?.imageUrl || product.imageUrl || undefined,
+          productUrl: getProductShareUrl(product),
+        });
       }
     });
-
-    const message = `Namaste Balaji Textiles! 🙏\n\nI am inquiring / placing an order for these ${selectedIds.size} item(s) from your online catalog:\n\n${itemsSummary.join('\n\n')}\n\nPlease share booking details and availability. Thank you!`;
-
-    const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`;
-    window.open(waUrl, '_blank');
+    return snapshots;
   };
 
   const handlePlaceOrder = async () => {
     if (selectedIds.size === 0) return;
 
-    // For unauthenticated guests, dispatch order inquiry directly to WhatsApp
+    // For unauthenticated guests: save selections & route to Gmail Login -> Details -> WhatsApp (9897592467)
     if (isVisitorGuest) {
-      handleWhatsAppGuestOrder();
+      const snapshots = buildOrderSnapshots();
+      savePendingOrderFlow({
+        pendingSubmit: true,
+        items: snapshots,
+        savedAt: new Date().toISOString(),
+      });
+      setShowPreviewModal(false);
+      router.push(buildLoginUrl('order'));
       return;
     }
 
@@ -689,13 +774,14 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
 
     try {
       const items: OrderItem[] = [];
+      const snapshots = buildOrderSnapshots();
       selectedIds.forEach(cartKey => {
         const [id, variantName] = cartKey.split('|');
-        const product = products.find(p => p.id === id && (!p.approvalStatus || p.approvalStatus === 'approved'));
+        const product = baseVisibleProducts.find(p => p.id === id && (!p.approvalStatus || p.approvalStatus === 'approved'));
         if (product) {
           const details = selectedVariants[cartKey];
           const variant = details?.variantName || variantName;
-          const matchingVariant = product.variants?.find(v => 
+          const matchingVariant = product.variants?.find(v =>
             (variant && (v.name === variant || v.designNo === variant)) ||
             (details?.imageUrl && v.imageIndex !== undefined && product.images?.[v.imageIndex]?.url === details.imageUrl)
           );
@@ -741,6 +827,15 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
         items
       })).unwrap();
 
+      const waUrl = buildOrderWhatsAppUrl({
+        items: snapshots,
+        customerName: profileName || user.displayName || 'Client',
+        customerEmail: user.email || '',
+        firmName: userFirmName,
+        priceRangePct: globalSettings?.priceRangePct || 5,
+      });
+      setLastOrderWhatsAppUrl(waUrl);
+      clearPendingOrderFlow();
       setShowSuccessModal(true);
       setSelectedIds(new Set());
       setSelectedVariants({});
@@ -770,19 +865,6 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
         return <Package className={size} />;
     }
   };
-
-  // Merge sharedTargetProduct into all products if not present
-  const baseVisibleProducts = useMemo(() => {
-    const list = sharedTargetProduct && !products.some(p => p.id === sharedTargetProduct.id)
-      ? [sharedTargetProduct, ...products]
-      : products;
-
-    return list.filter(product => 
-      product.inStock !== false && 
-      !product.isAbandoned && 
-      (!product.approvalStatus || product.approvalStatus === 'approved')
-    );
-  }, [products, sharedTargetProduct]);
 
   // Prioritize target product at index 0 for instant display in Insta reel & grid
   const visibleProducts = useMemo(() => {
@@ -839,7 +921,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
           {isVisitorGuest ? (
             <div className="hidden md:flex items-center gap-2 mr-2">
               <Link
-                href="/login"
+                href={buildLoginUrl('browse')}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-black transition-all cursor-pointer bg-[#5d51e8] hover:bg-[#4b3fd3] text-white shadow-md shadow-[#5d51e8]/25 active:scale-95"
                 title="Sign In / Register"
               >
@@ -926,7 +1008,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
           )}
 
           {/* Mobile Header Search Button */}
-          {activeView === 'products' && (
+          {activeView === 'products' && !isSingleProductGuestMode && (
             <button
               type="button"
               onClick={() => {
@@ -1008,7 +1090,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
                   <div className="border-t border-slate-100 dark:border-zinc-800 my-2" />
 
                   <Link
-                    href="/login"
+                    href={buildLoginUrl('browse')}
                     onClick={() => setShowMobileMenu(false)}
                     className="w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl text-left transition-all active:scale-[0.98] cursor-pointer bg-gradient-to-r from-[#5d51e8] to-[#4b3fd3] text-white shadow-md shadow-[#5d51e8]/25"
                   >
@@ -1189,7 +1271,10 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
             products={visibleProducts}
             filteredProducts={filteredProducts}
             initialProductId={targetProductId || undefined}
-            loading={loading}
+            singleProductMode={isSingleProductGuestMode}
+            sharedProductNotFound={sharedProductNotFound}
+            onRequireLogin={(intent) => router.push(buildLoginUrl(intent))}
+            loading={isSingleProductGuestMode ? loadingSharedProduct : loading}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             selectedIds={selectedIds}
@@ -1231,10 +1316,6 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
           setShowPreviewModal(false);
         }}
         isGuest={isVisitorGuest}
-        onWhatsAppOrder={() => {
-          handleWhatsAppGuestOrder();
-          setShowPreviewModal(false);
-        }}
         submittingOrder={submittingOrder}
         lang={lang}
         priceRangePct={globalSettings?.priceRangePct || 5}
@@ -1247,6 +1328,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
         title={t('orderSuccessTitle')}
         message={t('orderSuccessSub')}
         okText={t('okBtn')}
+        whatsAppUrl={lastOrderWhatsAppUrl}
       />
 
       {/* Confirm Sign Out Modal */}
