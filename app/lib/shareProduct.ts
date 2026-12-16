@@ -17,6 +17,9 @@ export interface ShareableProduct {
   priceRangePct?: number;
   minPrice?: number;
   maxPrice?: number;
+  approvalStatus?: string;
+  tempShareToken?: string;
+  tempShareExpiresAt?: string;
 }
 
 export interface ShareMessageOptions {
@@ -40,9 +43,11 @@ export function getProductCoverImageUrl(product: ShareableProduct): string {
 
 /**
  * Generates the canonical shareable product URL.
+ * If the product is still pending approval and has a tempShareToken, automatically appends &token=...
+ * so Vyaparis can view the product immediately while it remains hidden from the public catalog.
  */
 export function getProductShareUrl(
-  product: Pick<ShareableProduct, 'id' | 'code'>,
+  product: Pick<ShareableProduct, 'id' | 'code' | 'approvalStatus' | 'tempShareToken'>,
   origin?: string
 ): string {
   const base = (
@@ -51,7 +56,13 @@ export function getProductShareUrl(
   ).replace(/\/+$/, '');
   const identifier = product.id || product.code || '';
   if (!identifier) return base;
-  return `${base}/?product=${encodeURIComponent(identifier)}`;
+  const needsTempToken =
+    Boolean(product.tempShareToken) &&
+    Boolean(product.approvalStatus && product.approvalStatus !== 'approved');
+  const tokenQuery = needsTempToken
+    ? `&token=${encodeURIComponent(product.tempShareToken!)}`
+    : '';
+  return `${base}/?product=${encodeURIComponent(identifier)}${tokenQuery}`;
 }
 
 /**
@@ -124,12 +135,21 @@ export function buildProductShareMessage(
  * Fetches the product's cover photo from our same-origin proxy endpoint
  * (zero CORS issues, WhatsApp-friendly JPEG format).
  */
-export async function fetchProductCoverBlob(productId: string): Promise<Blob | null> {
+export async function fetchProductCoverBlob(
+  productId: string,
+  tempShareToken?: string
+): Promise<Blob | null> {
   if (!productId) return null;
   try {
-    const res = await fetch(`/api/product/${encodeURIComponent(productId)}/cover`, {
-      cache: 'force-cache',
-    });
+    const tokenQuery = tempShareToken
+      ? `?token=${encodeURIComponent(tempShareToken)}`
+      : '';
+    const res = await fetch(
+      `/api/product/${encodeURIComponent(productId)}/cover${tokenQuery}`,
+      {
+        cache: 'force-cache',
+      }
+    );
     if (!res.ok) return null;
     const blob = await res.blob();
     if (!blob.type.startsWith('image/')) return null;
@@ -144,10 +164,10 @@ export async function fetchProductCoverBlob(productId: string): Promise<Blob | n
  * Converts a Blob into a File object suitable for Web Share API Level 2 (navigator.share({ files })).
  */
 export async function fetchProductCoverFile(
-  product: Pick<ShareableProduct, 'id' | 'nameEn' | 'code'>
+  product: Pick<ShareableProduct, 'id' | 'nameEn' | 'code' | 'tempShareToken'>
 ): Promise<File | null> {
   if (!product.id) return null;
-  const blob = await fetchProductCoverBlob(product.id);
+  const blob = await fetchProductCoverBlob(product.id, product.tempShareToken);
   if (!blob) return null;
 
   const safeSlug = (product.nameEn || product.code || 'balaji-product')
@@ -169,7 +189,10 @@ export async function fetchProductCoverFile(
  * Converts any image blob to PNG (required by Chromium ClipboardItem for images)
  * and writes it to the system clipboard so desktop WhatsApp Web users can paste directly.
  */
-export async function copyProductCoverImageToClipboard(productId: string): Promise<boolean> {
+export async function copyProductCoverImageToClipboard(
+  productId: string,
+  tempShareToken?: string
+): Promise<boolean> {
   if (
     typeof window === 'undefined' ||
     typeof navigator === 'undefined' ||
@@ -179,7 +202,7 @@ export async function copyProductCoverImageToClipboard(productId: string): Promi
     return false;
   }
 
-  const blob = await fetchProductCoverBlob(productId);
+  const blob = await fetchProductCoverBlob(productId, tempShareToken);
   if (!blob) return false;
 
   try {

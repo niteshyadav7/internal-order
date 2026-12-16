@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { prisma } from '../../../lib/prisma';
 import { requireStaff } from '../../../lib/apiAuth';
+import { buildTempShareExpiryIso } from '../../../lib/tempShare';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +39,8 @@ function serializeProduct(p: any) {
   if (p.approvedBy !== null && p.approvedBy !== undefined) out.approvedBy = p.approvedBy;
   if (p.approvalHistory !== null && p.approvalHistory !== undefined) out.approvalHistory = p.approvalHistory;
   if (p.reviewNotes !== null && p.reviewNotes !== undefined) out.reviewNotes = p.reviewNotes;
+  if (p.tempShareToken !== null && p.tempShareToken !== undefined) out.tempShareToken = p.tempShareToken;
+  if (p.tempShareExpiresAt !== null && p.tempShareExpiresAt !== undefined) out.tempShareExpiresAt = p.tempShareExpiresAt;
   return out;
 }
 
@@ -117,7 +121,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const { error: authError } = await requireStaff(request);
+  const { auth, error: authError } = await requireStaff(request);
   if (authError) return authError;
 
   try {
@@ -126,6 +130,21 @@ export async function POST(request: NextRequest) {
 
     if (!action || action === 'create') {
       const product = body.product || body;
+      const isSuperAdmin = Boolean(auth.isAdminCookie || auth.role === 'admin');
+      // Multi-approval safety: non-admin staff ALWAYS enter pending_review
+      const resolvedApprovalStatus = isSuperAdmin
+        ? (product.approvalStatus || 'pending_review')
+        : 'pending_review';
+      const shouldGenerateToken =
+        Boolean(body.generateTempShare || product.generateTempShare) ||
+        resolvedApprovalStatus !== 'approved';
+      const tempShareToken =
+        product.tempShareToken ||
+        (shouldGenerateToken ? crypto.randomBytes(16).toString('hex') : null);
+      const tempShareExpiresAt =
+        product.tempShareExpiresAt ||
+        (tempShareToken ? buildTempShareExpiryIso(7) : null);
+
       const created = await prisma.product.create({
         data: {
           nameEn: product.nameEn || '',
@@ -133,7 +152,7 @@ export async function POST(request: NextRequest) {
           descEn: product.descEn || '',
           descHi: product.descHi || '',
           price: Number(product.price) || 0,
-          unit: product.unit || 'pc',
+          unit: product.unit || 'Pcs',
           imageUrl: product.imageUrl || '',
           category: product.category || 'General',
           createdAt: new Date().toISOString(),
@@ -150,15 +169,85 @@ export async function POST(request: NextRequest) {
           isAbandoned: product.isAbandoned ?? false,
           abandonedAt: product.abandonedAt ?? null,
           abandonedReason: product.abandonedReason ?? null,
-          approvalStatus: product.approvalStatus || 'pending_review',
+          approvalStatus: resolvedApprovalStatus,
           createdBy: product.createdBy ?? undefined,
           lastModifiedBy: product.lastModifiedBy ?? undefined,
           approvedBy: product.approvedBy ?? undefined,
           approvalHistory: product.approvalHistory ?? undefined,
           reviewNotes: product.reviewNotes ?? null,
+          tempShareToken,
+          tempShareExpiresAt,
         },
       });
       return NextResponse.json({ success: true, product: serializeProduct(created) });
+    }
+
+    if (action === 'appendImages') {
+      const { productId, newImages = [], location, performer } = body;
+      if (!productId || !Array.isArray(newImages) || newImages.length === 0) {
+        return NextResponse.json(
+          { success: false, error: 'productId and newImages are required' },
+          { status: 400 }
+        );
+      }
+
+      const existing = await prisma.product.findUnique({ where: { id: productId } });
+      if (!existing) {
+        return NextResponse.json({ success: false, error: 'Product not found' }, { status: 404 });
+      }
+
+      const currentImages = Array.isArray(existing.images)
+        ? (existing.images as Array<{ url: string; label?: string }>)
+        : existing.imageUrl
+          ? [{ url: existing.imageUrl, label: 'Image 1' }]
+          : [];
+      const currentVariants = Array.isArray(existing.variants)
+        ? (existing.variants as Array<Record<string, unknown>>)
+        : [];
+
+      const startIdx = currentImages.length;
+      const mergedImages = [
+        ...currentImages,
+        ...newImages.map((img: { url: string; label?: string }, i: number) => ({
+          url: img.url,
+          label: img.label || `Image ${startIdx + i + 1}`,
+        })),
+      ];
+
+      const now = new Date().toISOString();
+      const addedVariants = newImages.map((_: unknown, i: number) => {
+        const idx = startIdx + i;
+        return {
+          id: `v_qc_${Date.now()}_${idx}`,
+          name: `Model ${idx + 1}`,
+          imageIndex: idx,
+          location: location || existing.location || '',
+          designNo: existing.design ? `${existing.design}-${idx + 1}` : `Model ${idx + 1}`,
+          inStock: true,
+        };
+      });
+
+      const isSuperAdmin = Boolean(auth.isAdminCookie || auth.role === 'admin');
+      const tempShareToken =
+        existing.tempShareToken || crypto.randomBytes(16).toString('hex');
+      const tempShareExpiresAt =
+        existing.tempShareExpiresAt || buildTempShareExpiryIso(7);
+
+      const updated = await prisma.product.update({
+        where: { id: productId },
+        data: {
+          imageUrl: existing.imageUrl || mergedImages[0]?.url || '',
+          images: mergedImages,
+          variants: [...currentVariants, ...addedVariants] as any,
+          ...(location && !existing.location ? { location } : {}),
+          ...(isSuperAdmin ? {} : { approvalStatus: 'pending_review' }),
+          ...(performer ? { lastModifiedBy: { ...performer, at: now } } : {}),
+          tempShareToken,
+          tempShareExpiresAt,
+        },
+      });
+
+      return NextResponse.json({ success: true, product: serializeProduct(updated) });
     }
 
     if (action === 'abandon') {

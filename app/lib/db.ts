@@ -302,6 +302,8 @@ export interface Product {
   approvedBy?: UserAuditRef;
   approvalHistory?: ProductApprovalRecord[];
   reviewNotes?: string;
+  tempShareToken?: string;
+  tempShareExpiresAt?: string;
 }
 
 export interface OrderItem {
@@ -1026,7 +1028,7 @@ export function subscribeToActivityLogs(callback: (logs: ActivityLog[]) => void)
 
 // ─── ROLES ──────────────────────────────────────────────────────────
 
-export type AdminTabKey = 'users' | 'staff' | 'orders' | 'products' | 'barcodes' | 'fields' | 'notifications' | 'logs' | 'roles';
+export type AdminTabKey = 'users' | 'staff' | 'orders' | 'products' | 'quick-shoot' | 'barcode-master' | 'barcodes' | 'fields' | 'notifications' | 'logs' | 'roles';
 
 export interface RolePermission {
   id: string;
@@ -1042,21 +1044,21 @@ export const DEFAULT_SYSTEM_ROLES: RolePermission[] = [
     id: 'admin',
     name: 'Super Admin',
     description: 'Full administrative power across all features and settings.',
-    allowedTabs: ['users', 'staff', 'orders', 'products', 'barcodes', 'fields', 'notifications', 'logs', 'roles'],
+    allowedTabs: ['users', 'staff', 'orders', 'products', 'quick-shoot', 'barcode-master', 'barcodes', 'fields', 'notifications', 'logs', 'roles'],
     isSystem: true,
   },
   {
     id: 'sub-admin',
     name: 'Sub Admin',
     description: 'Management access for User Approvals, Order Requests, and Catalog.',
-    allowedTabs: ['users', 'orders', 'products', 'barcodes', 'notifications'],
+    allowedTabs: ['users', 'orders', 'products', 'quick-shoot', 'barcode-master', 'barcodes', 'notifications'],
     isSystem: true,
   },
   {
     id: 'salesman',
     name: 'Salesman',
     description: 'Staff member managing order requests and product catalog.',
-    allowedTabs: ['orders', 'products', 'barcodes'],
+    allowedTabs: ['orders', 'products', 'quick-shoot', 'barcodes'],
     isSystem: true,
   },
   {

@@ -1,5 +1,6 @@
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { getStorage } from 'firebase-admin/storage';
 import fs from 'fs';
 import path from 'path';
 
@@ -98,6 +99,11 @@ export function getAdminApp() {
 export function getAdminAuth() {
   const app = getAdminApp();
   return getAuth(app);
+}
+
+export function getAdminStorage() {
+  const app = getAdminApp();
+  return getStorage(app);
 }
 
 // Keep legacy static exports for backwards compatibility (Auth only — DB moved to Supabase/Prisma)

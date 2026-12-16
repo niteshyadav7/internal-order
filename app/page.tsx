@@ -10,7 +10,9 @@ export async function generateMetadata({ searchParams }: HomePageProps): Promise
   const sp = await searchParams;
   const rawProduct = sp?.product ?? sp?.p;
   const productId = Array.isArray(rawProduct) ? rawProduct[0] : rawProduct;
-  return buildProductMetadata(productId);
+  const rawToken = sp?.token;
+  const token = Array.isArray(rawToken) ? rawToken[0] : rawToken;
+  return buildProductMetadata(productId, token);
 }
 
 export default function Home() {

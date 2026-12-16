@@ -70,7 +70,7 @@ import {
 } from '../store/productsSlice';
 
 // Icons for metrics cards
-import { Users, CheckCircle, Clock, XCircle, PlusCircle, Loader2, Bell, ShoppingBag, X, Check, Upload, Trash2, Plus, Images, SlidersHorizontal, PackageX, WifiOff, AlertTriangle, History } from 'lucide-react';
+import { Users, CheckCircle, Clock, XCircle, PlusCircle, Loader2, Bell, ShoppingBag, X, Check, Upload, Trash2, Plus, Images, SlidersHorizontal, PackageX, WifiOff, AlertTriangle, History, Camera } from 'lucide-react';
 // New Atomic / Molecular / Organism components
 import Loader from '../components/atoms/Loader';
 import StatsCard from '../components/molecules/StatsCard';
@@ -92,6 +92,8 @@ import BatchMissingFieldsModal, { isProductMissingDesign, isProductMissingLocati
 import RoleManagement from '../components/organisms/RoleManagement';
 import ProductApprovalModal from '../components/organisms/ProductApprovalModal';
 import ProductBarcodesTab from '../components/organisms/ProductBarcodesTab';
+import QuickCaptureModal from '../components/organisms/QuickCaptureModal';
+import BarcodeMasterImportModal from '../components/organisms/BarcodeMasterImportModal';
 
 // Atoms for Form Components
 import { Input, Checkbox, Select } from '../components/atoms/Input';
@@ -102,6 +104,7 @@ export default function AdminDashboard() {
   const { userProfile, loading: authLoading } = useAuth();
 
   const [activeTab, setActiveTab] = useState<AdminTabKey>('users');
+  const [showQuickCapture, setShowQuickCapture] = useState(false);
   const [rolesList, setRolesList] = useState<RolePermission[]>(DEFAULT_SYSTEM_ROLES);
 
   // Real-time listener for dynamic roles
@@ -116,19 +119,19 @@ export default function AdminDashboard() {
   const currentUserAllowedTabs = useMemo<AdminTabKey[]>(() => {
     const roleId = userProfile?.role || 'admin';
     if (roleId === 'admin') {
-      return ['users', 'staff', 'orders', 'products', 'barcodes', 'fields', 'notifications', 'logs', 'roles'];
+      return ['users', 'staff', 'orders', 'products', 'quick-shoot', 'barcode-master', 'barcodes', 'fields', 'notifications', 'logs', 'roles'];
     }
     const roleObj = rolesList.find(r => r.id === roleId);
     if (roleObj && roleObj.allowedTabs && roleObj.allowedTabs.length > 0) {
       return roleObj.allowedTabs;
     }
     if (roleId === 'sub-admin') {
-      return ['users', 'orders', 'products', 'barcodes', 'notifications'];
+      return ['users', 'orders', 'products', 'quick-shoot', 'barcode-master', 'barcodes', 'notifications'];
     }
     if (roleId === 'salesman') {
-      return ['orders', 'products', 'barcodes'];
+      return ['orders', 'products', 'quick-shoot', 'barcodes'];
     }
-    return ['users', 'staff', 'orders', 'products', 'barcodes', 'fields', 'notifications', 'logs', 'roles'];
+    return ['users', 'staff', 'orders', 'products', 'quick-shoot', 'barcode-master', 'barcodes', 'fields', 'notifications', 'logs', 'roles'];
   }, [userProfile?.role, rolesList]);
 
   // Tab protection: if user is on a tab they are not allowed to access, redirect to first allowed tab
@@ -145,6 +148,8 @@ export default function AdminDashboard() {
       staff: 'Admin - Staff Management',
       orders: 'Admin - Order Requests',
       products: 'Admin - Manage Catalog',
+      'quick-shoot': 'Admin - Quick Shoot Camera',
+      'barcode-master': 'Admin - Busy Barcode Master',
       barcodes: 'Admin - Product Barcodes',
       logs: 'Admin - Activity Logs',
       fields: 'Admin - Profile Settings',
@@ -595,7 +600,7 @@ export default function AdminDashboard() {
     if (isAdmin && isFirebaseLoaded) {
       fetchFields(); // Load fields to resolve custom field IDs to labels
       fetchSettings(); // Load global settings
-      if (activeTab === 'products' || activeTab === 'barcodes') {
+      if (activeTab === 'products' || activeTab === 'barcodes' || activeTab === 'quick-shoot') {
         fetchProducts();
       } else if (activeTab === 'fields') {
         fetchFields();
@@ -3528,6 +3533,97 @@ export default function AdminDashboard() {
               </div>
             )}
 
+            {/* Tab: Quick Shoot Camera Studio */}
+            {activeTab === 'quick-shoot' && (
+              <div className="space-y-6 animate-in fade-in duration-300">
+                <div className="bg-gradient-to-br from-[#5d51e8] via-indigo-600 to-purple-700 rounded-3xl p-6 sm:p-8 text-white shadow-xl shadow-[#5d51e8]/20 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+                  <div className="space-y-2 text-left max-w-xl">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-[10px] font-black uppercase tracking-wider">
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>Direct In-App Capture</span>
+                    </span>
+                    <h2 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
+                      Quick Shoot Camera Studio
+                    </h2>
+                    <p className="text-xs sm:text-sm font-semibold text-white/85 leading-relaxed">
+                      Scan a Busy barcode (optional) to auto-fill rate &amp; category, rapidly click single or multiple design photos (+), add optional rack location, upload directly to cloud, and get an instant WhatsApp link for Vyaparis.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickCapture(true)}
+                    className="px-7 py-4 rounded-2xl bg-white text-[#5d51e8] hover:bg-slate-100 font-black text-sm shadow-xl flex items-center justify-center gap-2.5 active:scale-95 transition-all cursor-pointer flex-shrink-0"
+                  >
+                    <Camera className="w-5 h-5" />
+                    <span>Launch Camera</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-left">
+                  <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 space-y-1.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-[#5d51e8]">Step 1 • Optional</span>
+                    <h4 className="text-sm font-black text-slate-900 dark:text-white">Scan Barcode / QR</h4>
+                    <p className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                      Auto-fills Item Name, Main Rate, Category &amp; Brand from Busy Barcode Master in under a second.
+                    </p>
+                  </div>
+                  <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 space-y-1.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600">Step 2 • Fast Shoot</span>
+                    <h4 className="text-sm font-black text-slate-900 dark:text-white">Click Photos (+) &amp; Rack</h4>
+                    <p className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                      Photos compress &amp; upload in the background while you shoot. Tap Next to queue 10–20 sarees at once.
+                    </p>
+                  </div>
+                  <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 space-y-1.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-600">Step 3 • Dual Output</span>
+                    <h4 className="text-sm font-black text-slate-900 dark:text-white">Approval Queue + Temp Link</h4>
+                    <p className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                      Protected by 2-way approval while instantly generating a Cover Photo + Link for urgent WhatsApp sharing.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-left">
+                    <p className="text-xs font-black text-slate-800 dark:text-white">
+                      Pending Approval Queue: <span className="text-amber-600">{pendingApprovalCount} item(s)</span>
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-400">
+                      Review &amp; batch-approve Quick Shoot uploads before they appear on the live storefront.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProductDataFilter('pending-approval');
+                      setActiveTab('products');
+                    }}
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black cursor-pointer"
+                  >
+                    Review Pending Approvals →
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Tab: Busy / Excel Barcode Master Database */}
+            {activeTab === 'barcode-master' && (
+              <div className="space-y-6 animate-in fade-in duration-300">
+                <BarcodeMasterImportModal
+                  isOpen={true}
+                  inline={true}
+                  onClose={() => {}}
+                  onImportSuccess={(count) => {
+                    setAdminToast({
+                      message: `Busy Barcode Master updated (${count.toLocaleString('en-IN')} total records ready)!`,
+                      type: 'success',
+                    });
+                  }}
+                />
+              </div>
+            )}
+
             {/* Tab: Product Barcodes View */}
             {activeTab === 'barcodes' && (
               <div className="space-y-6 animate-in fade-in duration-300">
@@ -3889,6 +3985,28 @@ export default function AdminDashboard() {
         onEditProduct={(prod) => {
           setIsApprovalModalOpen(false);
           startEditingProduct(prod);
+        }}
+      />
+
+      {/* In-App Camera Quick Shoot Studio */}
+      <QuickCaptureModal
+        isOpen={showQuickCapture}
+        onClose={() => setShowQuickCapture(false)}
+        performer={{
+          uid: getPerformerDetails().performerUid,
+          name: getPerformerDetails().performerName,
+          email: getPerformerDetails().performerEmail,
+          role: getPerformerDetails().performerRole,
+        }}
+        isSuperAdmin={!userProfile?.role || userProfile?.role === 'admin'}
+        categories={settingsCategories}
+        priceRangePct={globalSettings?.priceRangePct || 5}
+        onProductsSaved={() => {
+          dispatch(fetchProductsThunk());
+          setAdminToast({
+            message: 'Quick Shoot product(s) uploaded successfully!',
+            type: 'success',
+          });
         }}
       />
 

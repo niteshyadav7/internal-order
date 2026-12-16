@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '../../../lib/prisma';
+import { canPubliclyViewProduct } from '../../../lib/tempShare';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +17,9 @@ export async function GET(
       );
     }
 
+    const { searchParams } = new URL(request.url);
+    const token = searchParams.get('token');
+
     const decodedId = decodeURIComponent(id).trim();
     const upperCode = decodedId.toUpperCase();
 
@@ -30,15 +34,19 @@ export async function GET(
       },
     });
 
-    if (product) {
+    if (product && canPubliclyViewProduct(product, token)) {
+      const { tempShareToken: _hiddenToken, ...safeProduct } = product;
       return NextResponse.json(
         {
           success: true,
-          product,
+          product: safeProduct,
+          isTempPreview: Boolean(product.approvalStatus && product.approvalStatus !== 'approved'),
         },
         {
           headers: {
-            'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+            'Cache-Control': token
+              ? 'private, max-age=30'
+              : 'public, s-maxage=60, stale-while-revalidate=300',
           },
         }
       );

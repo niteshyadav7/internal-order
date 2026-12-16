@@ -2,55 +2,59 @@ import { cache } from 'react';
 import type { Metadata } from 'next';
 import { prisma } from './prisma';
 import { formatPriceRange, SITE_URL } from './constants';
+import { canPubliclyViewProduct } from './tempShare';
 
 interface ProductImageEntry {
   url?: string;
   label?: string;
 }
 
-export const getPublicProductForMetadata = cache(async (rawId: string) => {
-  const trimmed = rawId.trim();
-  if (!trimmed) return null;
-  const upper = trimmed.toUpperCase();
+export const getPublicProductForMetadata = cache(
+  async (rawId: string, token?: string | null) => {
+    const trimmed = rawId.trim();
+    if (!trimmed) return null;
+    const upper = trimmed.toUpperCase();
 
-  try {
-    const product = await prisma.product.findFirst({
-      where: {
-        OR: [
-          { id: trimmed },
-          { code: trimmed },
-          ...(upper !== trimmed ? [{ code: upper }] : []),
-        ],
-      },
-      select: {
-        id: true,
-        nameEn: true,
-        descEn: true,
-        price: true,
-        unit: true,
-        imageUrl: true,
-        images: true,
-        category: true,
-        code: true,
-        brand: true,
-        priceRangePct: true,
-        minPrice: true,
-        maxPrice: true,
-        approvalStatus: true,
-        isAbandoned: true,
-      },
-    });
+    try {
+      const product = await prisma.product.findFirst({
+        where: {
+          OR: [
+            { id: trimmed },
+            { code: trimmed },
+            ...(upper !== trimmed ? [{ code: upper }] : []),
+          ],
+        },
+        select: {
+          id: true,
+          nameEn: true,
+          descEn: true,
+          price: true,
+          unit: true,
+          imageUrl: true,
+          images: true,
+          category: true,
+          code: true,
+          brand: true,
+          priceRangePct: true,
+          minPrice: true,
+          maxPrice: true,
+          approvalStatus: true,
+          isAbandoned: true,
+          tempShareToken: true,
+          tempShareExpiresAt: true,
+        },
+      });
 
-    if (!product || product.isAbandoned) return null;
-    if (product.approvalStatus && product.approvalStatus !== 'approved') {
+      if (!canPubliclyViewProduct(product, token) || !product) {
+        return null;
+      }
+      return product;
+    } catch (err) {
+      console.error('Error fetching product for metadata:', err);
       return null;
     }
-    return product;
-  } catch (err) {
-    console.error('Error fetching product for metadata:', err);
-    return null;
   }
-});
+);
 
 /**
  * Extracts raw cover photo URL (images[0].url preferred, else imageUrl).
@@ -76,7 +80,8 @@ export function extractRawCoverUrl(product: {
  */
 export function buildOgCoverImageUrl(
   productId: string,
-  rawCoverUrl: string
+  rawCoverUrl: string,
+  token?: string | null
 ): string | null {
   if (!rawCoverUrl) return null;
 
@@ -90,10 +95,14 @@ export function buildOgCoverImageUrl(
       .replace('/upload/', '/upload/c_limit,w_1080,h_1080,f_jpg,q_80/');
   }
 
-  return `${SITE_URL}/api/product/${encodeURIComponent(productId)}/cover`;
+  const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : '';
+  return `${SITE_URL}/api/product/${encodeURIComponent(productId)}/cover${tokenQuery}`;
 }
 
-export async function buildProductMetadata(rawId?: string | null): Promise<Metadata> {
+export async function buildProductMetadata(
+  rawId?: string | null,
+  token?: string | null
+): Promise<Metadata> {
   const defaultMeta: Metadata = {
     title: 'Balaji Textiles',
     description: 'Premium E-Commerce Textiles Storefront',
@@ -107,7 +116,7 @@ export async function buildProductMetadata(rawId?: string | null): Promise<Metad
 
   if (!rawId) return defaultMeta;
 
-  const product = await getPublicProductForMetadata(rawId);
+  const product = await getPublicProductForMetadata(rawId, token);
   if (!product) return defaultMeta;
 
   const title = `${product.nameEn}${product.code ? ` (${product.code})` : ''} - Balaji Textiles`;
@@ -127,8 +136,10 @@ export async function buildProductMetadata(rawId?: string | null): Promise<Metad
     descParts.join(' • ') || 'View designs & order directly from Balaji Textiles';
 
   const rawCover = extractRawCoverUrl(product);
-  const ogImageUrl = buildOgCoverImageUrl(product.id, rawCover);
-  const canonicalUrl = `${SITE_URL}/?product=${encodeURIComponent(product.id)}`;
+  const ogImageUrl = buildOgCoverImageUrl(product.id, rawCover, token);
+  const canonicalUrl = `${SITE_URL}/?product=${encodeURIComponent(product.id)}${
+    token ? `&token=${encodeURIComponent(token)}` : ''
+  }`;
 
   return {
     title,

@@ -17,7 +17,9 @@ import {
   Settings, 
   KeyRound, 
   Lock, 
-  Loader2
+  Loader2,
+  Camera,
+  FileSpreadsheet
 } from 'lucide-react';
 import { RolePermission, AdminTabKey, saveRole, deleteRole } from '../../lib/db';
 import Button from '../atoms/Button';
@@ -34,6 +36,8 @@ export const ALL_ADMIN_TABS: { key: AdminTabKey; label: string; description: str
   { key: 'staff', label: 'Staff Management', description: 'Create and manage internal staff & salesman accounts', icon: UserCog },
   { key: 'orders', label: 'Order Requests', description: 'Manage wholesale orders, status updates & packing', icon: ShoppingBag },
   { key: 'products', label: 'Manage Catalog', description: 'Create, update, pricing & inventory catalog management', icon: Database },
+  { key: 'quick-shoot', label: 'Quick Shoot Camera', description: 'In-app mobile camera capture, barcode auto-fill & instant Vyapari links', icon: Camera },
+  { key: 'barcode-master', label: 'Busy Barcode Master', description: 'Pre-load Busy / Excel barcode master data (rates, categories, brands)', icon: FileSpreadsheet },
   { key: 'barcodes', label: 'Product Barcodes', description: 'Generate and print barcode stickers for inventory packaging', icon: Barcode },
   { key: 'logs', label: 'Activity Logs', description: 'View real-time system audit logs & administrative actions', icon: History },
   { key: 'fields', label: 'Profile Settings', description: 'Configure dynamic profile fields & global B2B settings', icon: Settings },

@@ -64,10 +64,12 @@ import {
   Layers,
   ArrowRight,
   ArrowLeft,
-  RefreshCw
+  RefreshCw,
+  Camera
 } from 'lucide-react';
 import Button from '../components/atoms/Button';
 import ClientProductGrid from '../components/organisms/ClientProductGrid';
+import QuickCaptureModal from '../components/organisms/QuickCaptureModal';
 import { getTranslation, LangType } from '../lib/translations';
 import InteractiveImageZoomModal from '../components/ui/InteractiveImageZoomModal';
 import HoverZoomImage from '../components/ui/HoverZoomImage';
@@ -80,6 +82,7 @@ export default function SalesmanPortal() {
   const { products: productsList, loading: loadingProducts, globalSettings } = useSelector((state: RootState) => state.products);
 
   const [activeTab, setActiveTab] = useState<'available' | 'active' | 'completed' | 'products'>('available');
+  const [showQuickCapture, setShowQuickCapture] = useState(false);
   const [productsSearchQuery, setProductsSearchQuery] = useState('');
   const [lang, setLang] = useState<LangType>('en');
   const t = (key: any) => getTranslation(lang, key);
@@ -653,6 +656,16 @@ export default function SalesmanPortal() {
 
         <div className="flex items-center gap-2">
           <button
+            type="button"
+            onClick={() => setShowQuickCapture(true)}
+            className="px-3 py-2 bg-gradient-to-r from-[#5d51e8] to-purple-600 hover:from-[#4b3fd3] hover:to-purple-700 text-white rounded-xl transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 text-xs font-black shadow-md shadow-[#5d51e8]/25"
+            title="In-App Camera Quick Shoot & Instant Vyapari Link"
+          >
+            <Camera className="w-4 h-4" />
+            <span>Quick Shoot</span>
+          </button>
+
+          <button
             onClick={() => {
               enableAudio();
               playOrderChime();
@@ -965,6 +978,25 @@ export default function SalesmanPortal() {
         )}
 
       </main>
+
+      {/* In-App Camera Quick Shoot Studio */}
+      <QuickCaptureModal
+        isOpen={showQuickCapture}
+        onClose={() => setShowQuickCapture(false)}
+        performer={{
+          uid: user?.uid || 'salesman',
+          name: userProfile?.name || user?.displayName || 'Salesman',
+          email: user?.email || '',
+          role: 'salesman',
+        }}
+        isSuperAdmin={false}
+        categories={globalSettings?.categories || []}
+        priceRangePct={priceRangePct}
+        onProductsSaved={() => {
+          dispatch(fetchProductsThunk());
+          showToast('📸 Quick Shoot saved to Approval Queue & Share Link ready!', 'success');
+        }}
+      />
 
       {/* ─── Collaborative Order Preparation Assistant Modal ─── */}
       {livePrepOrder && (

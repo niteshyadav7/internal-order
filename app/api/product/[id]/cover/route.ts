@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '../../../../lib/prisma';
 import { extractRawCoverUrl } from '../../../../lib/productMetadata';
 import { transformImageUrl } from '../../../../lib/image';
+import { canPubliclyViewProduct } from '../../../../lib/tempShare';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,7 +12,7 @@ export const dynamic = 'force-dynamic';
  * - Serves a reliable WhatsApp-compatible JPEG/image for og:image metadata (even for base64 or Google Drive URLs).
  */
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -19,6 +20,9 @@ export async function GET(
     if (!id) {
       return NextResponse.json({ error: 'Product ID is required' }, { status: 400 });
     }
+
+    const { searchParams } = new URL(request.url);
+    const token = searchParams.get('token');
 
     const decodedId = decodeURIComponent(id).trim();
     const upperCode = decodedId.toUpperCase();
@@ -37,10 +41,12 @@ export async function GET(
         images: true,
         approvalStatus: true,
         isAbandoned: true,
+        tempShareToken: true,
+        tempShareExpiresAt: true,
       },
     });
 
-    if (!product || product.isAbandoned || (product.approvalStatus && product.approvalStatus !== 'approved')) {
+    if (!canPubliclyViewProduct(product, token) || !product) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404 });
     }
 

@@ -331,7 +331,9 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
   const router = useRouter();
   const searchParams = useSearchParams();
   const targetProductId = searchParams ? (searchParams.get('product') || searchParams.get('p')) : null;
+  const shareToken = searchParams ? searchParams.get('token') : null;
   const [sharedTargetProduct, setSharedTargetProduct] = useState<Product | null>(null);
+  const [sharedTargetIsTempPreview, setSharedTargetIsTempPreview] = useState<boolean>(false);
   const [loadingSharedProduct, setLoadingSharedProduct] = useState<boolean>(Boolean(targetProductId));
   const [sharedProductNotFound, setSharedProductNotFound] = useState<boolean>(false);
   const [lang, setLang] = useState<LangType>('en');
@@ -340,7 +342,12 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
   const isSingleProductGuestMode = isVisitorGuest && Boolean(targetProductId);
 
   const buildLoginUrl = (intent?: 'browse' | 'order') => {
-    const nextPath = targetProductId ? `/?product=${encodeURIComponent(targetProductId)}` : '/';
+    let nextPath = '/';
+    if (targetProductId) {
+      nextPath = `/?product=${encodeURIComponent(targetProductId)}${
+        shareToken ? `&token=${encodeURIComponent(shareToken)}` : ''
+      }`;
+    }
     const params = new URLSearchParams({ next: nextPath });
     if (intent) params.set('intent', intent);
     return `/login?${params.toString()}`;
@@ -427,23 +434,26 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
       }
     }
 
-    // 2. Otherwise fetch from public server API
+    // 2. Otherwise fetch from public server API (passing optional temporary share token)
     let isMounted = true;
     setLoadingSharedProduct(true);
     setSharedProductNotFound(false);
     async function fetchSharedProduct(idToFetch: string) {
       try {
-        const res = await fetch(`/api/product/${encodeURIComponent(idToFetch)}`);
+        const tokenQuery = shareToken ? `?token=${encodeURIComponent(shareToken)}` : '';
+        const res = await fetch(`/api/product/${encodeURIComponent(idToFetch)}${tokenQuery}`);
         if (res.ok) {
           const json = await res.json();
           if (json.success && json.product && isMounted) {
             setSharedTargetProduct(json.product);
+            setSharedTargetIsTempPreview(Boolean(json.isTempPreview));
             setSharedProductNotFound(false);
             return;
           }
         }
         if (isMounted) {
           setSharedTargetProduct(null);
+          setSharedTargetIsTempPreview(false);
           setSharedProductNotFound(true);
         }
       } catch (err) {
@@ -459,7 +469,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
     }
     fetchSharedProduct(pid);
     return () => { isMounted = false; };
-  }, [targetProductId, products, isSingleProductGuestMode]);
+  }, [targetProductId, shareToken, products, isSingleProductGuestMode]);
 
   // Restore cart on mount (preserves selections if user navigates or signs in)
   useEffect(() => {
@@ -498,7 +508,9 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
       const isAllowed =
         sharedTargetProduct.inStock !== false &&
         !sharedTargetProduct.isAbandoned &&
-        (!sharedTargetProduct.approvalStatus || sharedTargetProduct.approvalStatus === 'approved');
+        (sharedTargetIsTempPreview ||
+          !sharedTargetProduct.approvalStatus ||
+          sharedTargetProduct.approvalStatus === 'approved');
       return isAllowed ? [sharedTargetProduct] : [];
     }
 
@@ -509,15 +521,17 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
     return list.filter(product =>
       product.inStock !== false &&
       !product.isAbandoned &&
-      (!product.approvalStatus || product.approvalStatus === 'approved')
+      ((sharedTargetIsTempPreview && sharedTargetProduct?.id === product.id) ||
+        !product.approvalStatus ||
+        product.approvalStatus === 'approved')
     );
-  }, [isSingleProductGuestMode, products, sharedTargetProduct]);
+  }, [isSingleProductGuestMode, products, sharedTargetProduct, sharedTargetIsTempPreview]);
 
   const previewItems = useMemo(() => {
     const list: OrderPreviewItem[] = [];
     selectedIds.forEach(cartKey => {
       const [id, variantName] = cartKey.split('|');
-      const product = baseVisibleProducts.find(p => p.id === id && (!p.approvalStatus || p.approvalStatus === 'approved'));
+      const product = baseVisibleProducts.find(p => p.id === id);
       if (product) {
         const details = selectedVariants[cartKey];
         list.push({
@@ -725,7 +739,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
     const snapshots: PendingOrderItemSnapshot[] = [];
     selectedIds.forEach(cartKey => {
       const [id, variantName] = cartKey.split('|');
-      const product = baseVisibleProducts.find(p => p.id === id && (!p.approvalStatus || p.approvalStatus === 'approved'));
+      const product = baseVisibleProducts.find(p => p.id === id);
       if (product) {
         const details = selectedVariants[cartKey];
         const variant = details?.variantName || variantName;

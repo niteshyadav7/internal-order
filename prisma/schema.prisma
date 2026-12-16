@@ -55,8 +55,10 @@ model Product {
   createdBy       Json?
   lastModifiedBy  Json?
   approvedBy      Json?
-  approvalHistory Json?
-  reviewNotes     String?
+  approvalHistory    Json?
+  reviewNotes        String?
+  tempShareToken     String?  @unique
+  tempShareExpiresAt String?
 
   @@index([code])
   @@index([createdAt])
@@ -154,4 +156,27 @@ model Role {
   isSystem    Boolean  @default(false)
 
   @@map("roles")
+}
+
+model BarcodeMaster {
+  id        String  @id @default(cuid())
+  barcode   String  @unique
+  nameEn    String
+  nameHi    String  @default("")
+  price     Float   @default(0)
+  mainRate  Float?
+  category  String  @default("General")
+  brand     String?
+  design    String?
+  unit      String  @default("Pcs")
+  location  String?
+  descEn    String  @default("")
+  rawMeta   Json?
+  source    String  @default("busy_import")
+  createdAt String
+  updatedAt String
+
+  @@index([nameEn])
+  @@index([category])
+  @@map("barcode_masters")
 }

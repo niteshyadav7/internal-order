@@ -12,7 +12,9 @@ import {
   Bell,
   X,
   History,
-  ShieldCheck
+  ShieldCheck,
+  Camera,
+  FileSpreadsheet
 } from 'lucide-react';
 import { AdminTabKey } from '../../lib/db';
 
@@ -55,8 +57,8 @@ export default function Sidebar({
         ${isMobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
       `}>
         {/* Brand/Header */}
-        <div>
-          <div className="h-16 flex items-center justify-between px-6 border-b border-[#161a24]">
+        <div className="flex flex-col flex-1 min-h-0">
+          <div className="h-16 flex items-center justify-between px-6 border-b border-[#161a24] flex-shrink-0">
             <div className="flex items-center gap-3">
               <div className="bg-white/10 text-white border border-white/5 shadow-sm p-2 rounded-xl flex-shrink-0">
                 <Shield className="w-5 h-5" />
@@ -80,7 +82,7 @@ export default function Sidebar({
           </div>
 
           {/* Navigation Links */}
-          <nav className="p-4 space-y-1">
+          <nav className="p-4 space-y-1 overflow-y-auto flex-1">
             {canAccess('users') && (
               <button
                 type="button"
@@ -142,6 +144,38 @@ export default function Sidebar({
               >
                 <Database className="w-4 h-4 flex-shrink-0" />
                 {!isCollapsed && <span className="animate-in fade-in duration-300">Manage Catalog</span>}
+              </button>
+            )}
+
+            {canAccess('quick-shoot') && (
+              <button
+                type="button"
+                onClick={() => { onTabChange('quick-shoot'); onCloseMobile(); }}
+                className={`w-full flex items-center gap-3.5 px-4 py-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  activeTab === 'quick-shoot'
+                    ? 'bg-[#151a26] text-white border border-white/5 shadow-sm'
+                    : 'text-slate-400 hover:bg-white/5 hover:text-white'
+                }`}
+                title="Quick Shoot (In-App Camera)"
+              >
+                <Camera className="w-4 h-4 flex-shrink-0 text-purple-400" />
+                {!isCollapsed && <span className="animate-in fade-in duration-300">Quick Shoot Camera</span>}
+              </button>
+            )}
+
+            {canAccess('barcode-master') && (
+              <button
+                type="button"
+                onClick={() => { onTabChange('barcode-master'); onCloseMobile(); }}
+                className={`w-full flex items-center gap-3.5 px-4 py-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  activeTab === 'barcode-master'
+                    ? 'bg-[#151a26] text-white border border-white/5 shadow-sm'
+                    : 'text-slate-400 hover:bg-white/5 hover:text-white'
+                }`}
+                title="Busy Barcode Master"
+              >
+                <FileSpreadsheet className="w-4 h-4 flex-shrink-0 text-emerald-400" />
+                {!isCollapsed && <span className="animate-in fade-in duration-300">Busy Barcode Master</span>}
               </button>
             )}
 
