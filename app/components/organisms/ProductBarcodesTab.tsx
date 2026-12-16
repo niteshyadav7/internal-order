@@ -20,12 +20,14 @@ import {
   Package, 
   ScanLine,
   CheckSquare,
-  Square
+  Square,
+  Camera
 } from 'lucide-react';
 import { Product, ProductVariant, getPriceRange } from '../../lib/db';
 import { BarcodeSvg, downloadBarcodeSvg } from '../../lib/barcode';
 import Button from '../atoms/Button';
 import Loader from '../atoms/Loader';
+import CameraBarcodeScannerModal from './CameraBarcodeScannerModal';
 
 interface ProductBarcodesTabProps {
   products: Product[];
@@ -73,9 +75,10 @@ export default function ProductBarcodesTab({
   // Copied indicator
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Scanner Gun Input State
+  // Scanner Gun & Camera Scanner State
   const [scannerInput, setScannerInput] = useState('');
   const [scannedMatch, setScannedMatch] = useState<PrintableLabelItem | null>(null);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
   const scannerInputRef = useRef<HTMLInputElement | null>(null);
 
   // Derive flat list of barcode label items (Product level vs Variant level)
@@ -186,26 +189,35 @@ export default function ProductBarcodesTab({
     });
   }, [labelItems, searchQuery, selectedCategory, codeFilter]);
 
-  // Handle Scanner Gun input
-  const handleScannerKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      const term = scannerInput.trim();
-      if (!term) return;
+  // Lookup helper shared by Hardware Scanner Gun and Phone Camera Scanner
+  const processScannedCode = (rawTerm: string) => {
+    const term = rawTerm.trim();
+    if (!term) return;
 
-      // Find match by code or name
-      const match = labelItems.find(
-        item => item.code.toLowerCase() === term.toLowerCase() ||
-                item.code.toLowerCase().replace(/[^a-z0-9]/g, '') === term.toLowerCase().replace(/[^a-z0-9]/g, '') ||
-                item.name.toLowerCase() === term.toLowerCase()
+    const normalizedTerm = term.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    // Find match by exact code, normalized code, base code prefix, or product name
+    const match = labelItems.find((item) => {
+      const itemCodeLower = item.code.toLowerCase();
+      const itemCodeNorm = itemCodeLower.replace(/[^a-z0-9]/g, '');
+      return (
+        itemCodeLower === term.toLowerCase() ||
+        itemCodeNorm === normalizedTerm ||
+        term.toLowerCase().startsWith(`${itemCodeLower}-`) ||
+        item.name.toLowerCase() === term.toLowerCase()
       );
+    });
 
-      if (match) {
-        setScannedMatch(match);
-        setSearchQuery(match.code);
-        // Play gentle success beep via web audio API if supported
-        try {
-          const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+    if (match) {
+      setScannedMatch(match);
+      setSearchQuery(match.code);
+      // Play gentle success beep via Web Audio API if supported
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
           osc.connect(gain);
@@ -214,12 +226,22 @@ export default function ProductBarcodesTab({
           gain.gain.value = 0.15;
           osc.start();
           osc.stop(ctx.currentTime + 0.12);
-        } catch (err) {}
-      } else {
-        setScannedMatch(null);
-        setSearchQuery(term);
+        }
+      } catch {
+        // ignore audio errors
       }
-      setScannerInput('');
+    } else {
+      setScannedMatch(null);
+      setSearchQuery(term);
+    }
+    setScannerInput('');
+  };
+
+  // Handle Scanner Gun input
+  const handleScannerKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      processScannedCode(scannerInput);
     }
   };
 
@@ -412,21 +434,31 @@ export default function ProductBarcodesTab({
           </div>
         </div>
 
-        {/* Live Scanner Gun / Quick Lookup Box */}
+        {/* Live Camera & Hardware Scanner Gun Lookup Box */}
         <div className="lg:col-span-5 bg-gradient-to-br from-[#5d51e8]/10 via-[#5d51e8]/5 to-transparent border border-[#5d51e8]/25 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between pb-2">
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-[#5d51e8] text-white flex items-center justify-center shadow-sm">
+          <div className="flex items-center justify-between gap-2 pb-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setIsCameraOpen(true)}
+                className="w-8 h-8 rounded-xl bg-[#5d51e8] hover:bg-[#4b3fd3] text-white flex items-center justify-center shadow-sm active:scale-95 transition-all cursor-pointer flex-shrink-0"
+                title="Open Phone Camera Barcode Scanner"
+              >
                 <ScanLine className="w-4 h-4 animate-pulse" />
-              </div>
-              <div>
-                <h4 className="text-xs font-black text-slate-900 dark:text-white leading-none">Barcode Scanner Gun Input</h4>
-                <span className="text-[10px] font-bold text-slate-400">Instant warehouse hardware scanner search</span>
+              </button>
+              <div className="min-w-0">
+                <h4 className="text-xs font-black text-slate-900 dark:text-white leading-none truncate">Barcode Scanner</h4>
+                <span className="text-[10px] font-bold text-slate-400 block truncate">Scan with phone camera or scanner gun</span>
               </div>
             </div>
-            <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-[#5d51e8]/15 text-[#5d51e8]">
-              Ready
-            </span>
+            <button
+              type="button"
+              onClick={() => setIsCameraOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#5d51e8] hover:bg-[#4b3fd3] text-white text-[11px] font-black shadow-md shadow-[#5d51e8]/25 active:scale-95 transition-all cursor-pointer flex-shrink-0"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Camera Scan</span>
+            </button>
           </div>
 
           <div className="relative mt-2">
@@ -960,6 +992,13 @@ export default function ProductBarcodesTab({
           ))}
         </div>
       </div>
+
+      {/* Live Mobile / Webcam Barcode Scanner Modal */}
+      <CameraBarcodeScannerModal
+        isOpen={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        onDetected={processScannedCode}
+      />
     </div>
   );
 }
