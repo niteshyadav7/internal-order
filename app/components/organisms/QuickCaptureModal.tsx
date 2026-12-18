@@ -26,6 +26,9 @@ import {
   Crop,
   Grid3x3,
   Timer,
+  Tag,
+  ListChecks,
+  AlertTriangle,
 } from 'lucide-react';
 import { auth } from '../../lib/firebase';
 import { Product } from '../../lib/db';
@@ -37,6 +40,11 @@ import {
   getHardwareZoomRange,
   applyHardwareZoom,
 } from '../../lib/cameraUtils';
+import {
+  suggestNextDesignNo,
+  findDuplicateDesignNos,
+  buildQuickCaptureMediaAndVariants,
+} from '../../lib/quickCaptureHelpers';
 import ShareProductModal from './ShareProductModal';
 import ImageCropModal from './ImageCropModal';
 
@@ -58,6 +66,8 @@ interface CapturedPhoto {
   status: 'uploading' | 'done' | 'error';
   errorMsg?: string;
   blob: Blob;
+  designNo: string;
+  location: string;
 }
 
 interface DraftCaptureItem {
@@ -192,6 +202,9 @@ function QuickCaptureStudio({
 
   // Current item + batch queue
   const [draft, setDraft] = useState<DraftCaptureItem>(() => createEmptyDraft(defaultCat));
+  const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
+  const [showTagAllSheet, setShowTagAllSheet] = useState(false);
+  const [showMissingDesignConfirm, setShowMissingDesignConfirm] = useState(false);
   const [queuedItems, setQueuedItems] = useState<DraftCaptureItem[]>([]);
   const [showDetailsDrawer, setShowDetailsDrawer] = useState(false);
   const [publishDirect, setPublishDirect] = useState(false);
@@ -648,11 +661,16 @@ function QuickCaptureStudio({
 
       const photoId = `qc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const previewUrl = URL.createObjectURL(capturedBlob);
+      const activeLoc =
+        draft.photos.find((p) => p.id === selectedPhotoId)?.location?.trim() ||
+        draft.location.trim();
       const newPhoto: CapturedPhoto = {
         id: photoId,
         previewUrl,
         status: 'uploading',
         blob: capturedBlob,
+        designNo: '',
+        location: activeLoc,
       };
 
       const targetDraftId = draft.localId;
@@ -660,6 +678,7 @@ function QuickCaptureStudio({
         ...prev,
         photos: [...prev.photos, newPhoto],
       }));
+      setSelectedPhotoId(photoId);
 
       const filename = `${draft.barcode || draft.nameEn || 'saree'}_${draft.photos.length + 1}.webp`;
       enqueueBackgroundUpload(photoId, capturedBlob, filename, targetDraftId);
@@ -782,6 +801,9 @@ function QuickCaptureStudio({
     if (files.length === 0) return;
     const targetDraftId = draft.localId;
 
+    const activeLoc =
+      draft.photos.find((p) => p.id === selectedPhotoId)?.location?.trim() ||
+      draft.location.trim();
     const added: CapturedPhoto[] = files.map((file, idx) => {
       const photoId = `gal_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`;
       return {
@@ -789,6 +811,8 @@ function QuickCaptureStudio({
         previewUrl: URL.createObjectURL(file),
         status: 'uploading',
         blob: file,
+        designNo: '',
+        location: activeLoc,
       };
     });
 
@@ -796,6 +820,9 @@ function QuickCaptureStudio({
       ...prev,
       photos: [...prev.photos, ...added],
     }));
+    if (added.length > 0) {
+      setSelectedPhotoId(added[added.length - 1].id);
+    }
 
     added.forEach((p, idx) => {
       enqueueBackgroundUpload(
@@ -852,6 +879,55 @@ function QuickCaptureStudio({
       ...prev,
       photos: prev.photos.filter((p) => p.id !== photoId),
     }));
+    if (selectedPhotoId === photoId) {
+      setSelectedPhotoId(null);
+    }
+  };
+
+  const handleUpdatePhotoMeta = (
+    photoId: string,
+    patch: { designNo?: string; location?: string }
+  ) => {
+    setDraft((prev) => ({
+      ...prev,
+      ...(patch.location !== undefined ? { location: patch.location } : {}),
+      photos: prev.photos.map((p) => (p.id === photoId ? { ...p, ...patch } : p)),
+    }));
+  };
+
+  const handleApplyRackToEmpty = () => {
+    const activeLoc =
+      draft.photos.find((p) => p.id === selectedPhotoId)?.location?.trim() ||
+      draft.location.trim();
+    if (!activeLoc) return;
+    setDraft((prev) => ({
+      ...prev,
+      photos: prev.photos.map((p) => (p.location.trim() ? p : { ...p, location: activeLoc })),
+    }));
+  };
+
+  const handleAutoSequenceDesigns = () => {
+    setDraft((prev) => {
+      const seed = prev.photos.find((p) => p.designNo.trim())?.designNo.trim() || prev.design.trim();
+      if (!seed) return prev;
+      let cursor = seed;
+      const nextPhotos = prev.photos.map((p, idx) => {
+        if (p.designNo.trim()) {
+          cursor = p.designNo.trim();
+          return p;
+        }
+        if (idx === 0) {
+          return { ...p, designNo: seed };
+        }
+        const suggested = suggestNextDesignNo(cursor);
+        if (suggested) {
+          cursor = suggested;
+          return { ...p, designNo: suggested };
+        }
+        return p;
+      });
+      return { ...prev, photos: nextPhotos };
+    });
   };
 
   // Queue current item and immediately start shooting the next saree!
@@ -860,17 +936,28 @@ function QuickCaptureStudio({
       setSaveError('Click at least 1 photo before moving to the next item.');
       return;
     }
+    const dups = findDuplicateDesignNos(draft.photos);
+    if (dups.size > 0) {
+      setSaveError('Duplicate Design No. found in this item. Please make each pic unique first.');
+      setShowTagAllSheet(true);
+      return;
+    }
     setSaveError(null);
     if (draft.location.trim()) rememberRack(draft.location);
+    draft.photos.forEach((p) => {
+      if (p.location.trim()) rememberRack(p.location);
+    });
     setQueuedItems((prev) => [...prev, draft]);
     setDraft(createEmptyDraft(defaultCat));
+    setSelectedPhotoId(null);
+    setShowTagAllSheet(false);
     setManualCodeInput('');
     setLookupBanner(null);
     setShowDetailsDrawer(false);
   };
 
   // Commit all captured items (current draft + queued batch) to Portal + generate Instant Temp Links
-  const handleSaveAndGetLinks = async () => {
+  const handleSaveAndGetLinks = async (skipMissingCheck = false) => {
     const allItems: DraftCaptureItem[] = [
       ...queuedItems,
       ...(draft.photos.length > 0 ? [draft] : []),
@@ -881,6 +968,29 @@ function QuickCaptureStudio({
       return;
     }
 
+    // Block saving if any item has duplicate per-photo Design Nos.
+    for (const item of allItems) {
+      const dups = findDuplicateDesignNos(item.photos);
+      if (dups.size > 0) {
+        setSaveError(
+          'Duplicate Design No. detected on two photos. Please give each piece a unique Design No.'
+        );
+        setShowTagAllSheet(true);
+        return;
+      }
+    }
+
+    // Gentle non-blocking prompt if current item has multiple photos with missing Design No.
+    if (!skipMissingCheck && draft.photos.length > 0) {
+      const missingCount = draft.photos.filter((p) => !p.designNo.trim()).length;
+      if (missingCount > 0) {
+        setShowMissingDesignConfirm(true);
+        return;
+      }
+    }
+
+    setShowMissingDesignConfirm(false);
+    setShowTagAllSheet(false);
     setSaving(true);
     setSaveError(null);
 
@@ -890,34 +1000,51 @@ function QuickCaptureStudio({
 
       for (const item of allItems) {
         if (item.location.trim()) rememberRack(item.location);
+        item.photos.forEach((p) => {
+          if (p.location.trim()) rememberRack(p.location);
+        });
 
         // Wait for any in-flight background uploads for this item
-        const uploadedUrls: string[] = [];
+        const uploadedPhotos: Array<{
+          id: string;
+          url: string;
+          designNo: string;
+          location: string;
+        }> = [];
         for (const photo of item.photos) {
-          if (photo.remoteUrl) {
-            uploadedUrls.push(photo.remoteUrl);
-            continue;
+          let url = photo.remoteUrl;
+          if (!url) {
+            const inflight = uploadPromisesRef.current.get(photo.id);
+            if (inflight) {
+              url = await inflight;
+            } else {
+              const res = await uploadProductImageDirect(
+                photo.blob,
+                `${item.barcode || photo.designNo || 'saree'}.webp`
+              );
+              url = res.url;
+            }
           }
-          const inflight = uploadPromisesRef.current.get(photo.id);
-          if (inflight) {
-            const url = await inflight;
-            uploadedUrls.push(url);
-          } else {
-            const res = await uploadProductImageDirect(photo.blob, `${item.barcode || 'saree'}.webp`);
-            uploadedUrls.push(res.url);
-          }
+          uploadedPhotos.push({
+            id: photo.id,
+            url,
+            designNo: photo.designNo.trim(),
+            location: photo.location.trim(),
+          });
         }
 
-        if (uploadedUrls.length === 0) continue;
+        if (uploadedPhotos.length === 0) continue;
 
         const now = new Date().toISOString();
-        const images = uploadedUrls.map((url, idx) => ({
-          url,
-          label: `Image ${idx + 1}`,
-        }));
 
         // Case 1: Appending new design photos to an existing catalog product
         if (item.existingProduct?.id && item.appendToExisting) {
+          const appendPayload = uploadedPhotos.map((p, idx) => ({
+            url: p.url,
+            label: p.designNo ? `Design ${p.designNo}` : `Image ${idx + 1}`,
+            designNo: p.designNo || undefined,
+            location: p.location || undefined,
+          }));
           const res = await fetch('/api/db/products', {
             method: 'POST',
             credentials: 'same-origin',
@@ -925,7 +1052,7 @@ function QuickCaptureStudio({
             body: JSON.stringify({
               action: 'appendImages',
               productId: item.existingProduct.id,
-              newImages: images,
+              newImages: appendPayload,
               location: item.location.trim() || undefined,
               performer: {
                 uid: performer.uid,
@@ -950,18 +1077,12 @@ function QuickCaptureStudio({
         const finalName = item.nameEn.trim() || fallbackTitle;
         const parsedPrice = parseFloat(item.price) || 0;
 
-        const variants = images.map((_, idx) => ({
-          id: `v_qc_${Date.now()}_${idx}`,
-          name: `Model ${idx + 1}`,
-          imageIndex: idx,
-          location: item.location.trim() || '',
-          designNo: item.design.trim()
-            ? images.length > 1
-              ? `${item.design.trim()}-${idx + 1}`
-              : item.design.trim()
-            : `Model ${idx + 1}`,
-          inStock: true,
-        }));
+        const { images, variants, summaryDesign, summaryLocation } =
+          buildQuickCaptureMediaAndVariants(uploadedPhotos, {
+            fallbackDesign: item.design,
+            fallbackLocation: item.location,
+            idPrefix: `v_qc_${Date.now()}`,
+          });
 
         const approvalStatus = isSuperAdmin && publishDirect ? 'approved' : 'pending_review';
         const auditRef = {
@@ -991,8 +1112,8 @@ function QuickCaptureStudio({
               variants,
               category: item.category.trim() || defaultCat,
               code: item.barcode.trim() || null,
-              design: item.design.trim() || null,
-              location: item.location.trim() || null,
+              design: summaryDesign,
+              location: summaryLocation,
               brand: item.brand.trim() || null,
               inStock: true,
               approvalStatus,
@@ -1024,6 +1145,7 @@ function QuickCaptureStudio({
       setSavedProducts(createdOrUpdated);
       setQueuedItems([]);
       setDraft(createEmptyDraft(defaultCat));
+      setSelectedPhotoId(null);
       onProductsSaved?.();
 
       // If single item captured, open ShareProductModal immediately for 1-tap WhatsApp Vyapari sharing!
@@ -1055,6 +1177,30 @@ function QuickCaptureStudio({
   const totalItemsReady = queuedItems.length + (draft.photos.length > 0 ? 1 : 0);
   const photoBeingCropped = draft.photos.find((p) => p.id === croppingPhotoId) || null;
   const zoomPresets = [1, 2, 3].filter((z) => z <= Math.max(3, maxZoom));
+
+  const duplicatePhotoIds = findDuplicateDesignNos(draft.photos);
+  const resolvedSelectedIdx = draft.photos.findIndex((p) => p.id === selectedPhotoId);
+  const selectedPhotoIndex =
+    draft.photos.length === 0
+      ? -1
+      : resolvedSelectedIdx >= 0
+        ? resolvedSelectedIdx
+        : draft.photos.length - 1;
+  const selectedPhoto = selectedPhotoIndex >= 0 ? draft.photos[selectedPhotoIndex] : null;
+  const missingDesignCount = draft.photos.filter((p) => !p.designNo.trim()).length;
+
+  // Suggest +1 next design number based on previous tagged photo
+  const suggestedNextDesign = (() => {
+    if (!selectedPhoto || selectedPhoto.designNo.trim()) return null;
+    for (let i = selectedPhotoIndex - 1; i >= 0; i -= 1) {
+      const prevDesign = draft.photos[i]?.designNo?.trim();
+      if (prevDesign) {
+        const next = suggestNextDesignNo(prevDesign);
+        if (next) return next;
+      }
+    }
+    return null;
+  })();
 
   return (
     <div className="fixed inset-0 z-[92] bg-black flex flex-col text-white select-none">
@@ -1461,93 +1607,244 @@ function QuickCaptureStudio({
               </div>
             )}
 
-            {/* Filmstrip of Captured Photos (tap to ⭐ Set Cover) */}
+            {/* Filmstrip of Captured Photos (tap pic to tag its unique Design No. & Rack) */}
             {draft.photos.length > 0 && (
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-                {draft.photos.map((photo, idx) => (
-                  <div
-                    key={photo.id}
-                    className={`relative w-14 h-14 rounded-xl overflow-hidden flex-shrink-0 border-2 ${
-                      idx === 0 ? 'border-emerald-400' : 'border-white/15'
-                    }`}
-                  >
-                    <img
-                      src={photo.previewUrl}
-                      alt={`Shot ${idx + 1}`}
-                      onClick={() => handleSetCover(idx)}
-                      className="w-full h-full object-cover cursor-pointer"
-                    />
-                    {idx === 0 ? (
-                      <span className="absolute bottom-0.5 left-0.5 bg-emerald-500 text-white text-[8px] font-black px-1 rounded flex items-center gap-0.5">
-                        <Star className="w-2 h-2 fill-current" />
-                        Cover
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-white/60">
+                      Pics ({draft.photos.length})
+                    </span>
+                    {duplicatePhotoIds.size > 0 ? (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[9px] font-black">
+                        <AlertTriangle className="w-2.5 h-2.5" />
+                        Duplicate Design No.
                       </span>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setCroppingPhotoId(photo.id);
-                      }}
-                      className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-md bg-indigo-600/90 hover:bg-indigo-500 text-white flex items-center justify-center cursor-pointer shadow"
-                      title="Crop, Rotate & Enhance photo"
-                    >
-                      <Crop className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRemovePhoto(photo.id)}
-                      className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 text-white flex items-center justify-center cursor-pointer"
-                      title="Remove photo"
-                    >
-                      <Trash2 className="w-2.5 h-2.5" />
-                    </button>
-                    {photo.status === 'uploading' && (
-                      <div className="absolute inset-0 bg-black/45 flex items-center justify-center pointer-events-none">
-                        <Loader2 className="w-4 h-4 animate-spin text-white" />
-                      </div>
-                    )}
-                    {photo.status === 'done' && (
-                      <span className="absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 text-white flex items-center justify-center">
-                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    ) : missingDesignCount > 0 ? (
+                      <span className="text-[9px] font-bold text-amber-300/85 truncate">
+                        • {missingDesignCount} without Design No.
                       </span>
-                    )}
-                    {photo.status === 'error' && (
-                      <div className="absolute inset-0 bg-rose-900/70 flex items-center justify-center">
-                        <AlertCircle className="w-4 h-4 text-rose-200" />
-                      </div>
+                    ) : (
+                      <span className="text-[9px] font-bold text-emerald-300">
+                        • All tagged ✓
+                      </span>
                     )}
                   </div>
-                ))}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowTagAllSheet(true)}
+                    className="px-2.5 py-1 rounded-lg bg-[#5d51e8]/25 hover:bg-[#5d51e8]/40 border border-[#8176ff]/40 text-indigo-200 text-[10px] font-black flex items-center gap-1 cursor-pointer flex-shrink-0"
+                  >
+                    <ListChecks className="w-3 h-3" />
+                    <span>Tag All ({draft.photos.length})</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+                  {draft.photos.map((photo, idx) => {
+                    const isSelected = selectedPhoto?.id === photo.id;
+                    const isDuplicate = duplicatePhotoIds.has(photo.id);
+                    return (
+                      <div
+                        key={photo.id}
+                        onClick={() => setSelectedPhotoId(photo.id)}
+                        className={`relative w-16 h-16 rounded-xl overflow-hidden flex-shrink-0 border-2 cursor-pointer transition-all ${
+                          isDuplicate
+                            ? 'border-rose-500 ring-2 ring-rose-500/40'
+                            : isSelected
+                              ? 'border-[#8176ff] ring-2 ring-[#5d51e8]/45 scale-[1.03]'
+                              : idx === 0
+                                ? 'border-emerald-400/80'
+                                : 'border-white/15'
+                        }`}
+                      >
+                        <img
+                          src={photo.previewUrl}
+                          alt={`Shot ${idx + 1}`}
+                          className="w-full h-full object-cover"
+                        />
+
+                        {/* Top-left: # index + status */}
+                        <span className="absolute top-0.5 left-0.5 bg-black/75 text-white text-[8px] font-black px-1 rounded flex items-center gap-0.5">
+                          #{idx + 1}
+                          {idx === 0 && <Star className="w-2 h-2 text-emerald-400 fill-current" />}
+                        </span>
+
+                        {/* Duplicate warning badge */}
+                        {isDuplicate && (
+                          <span
+                            className="absolute top-0.5 left-1/2 -translate-x-1/2 bg-rose-600 text-white text-[8px] font-black px-1 rounded"
+                            title="Duplicate Design No."
+                          >
+                            !
+                          </span>
+                        )}
+
+                        {/* Bottom-left: Design No. / Rack mini-pill */}
+                        {photo.designNo.trim() ? (
+                          <span className="absolute bottom-0.5 left-0.5 max-w-[38px] truncate bg-[#5d51e8] text-white text-[8px] font-black px-1 rounded shadow">
+                            {photo.designNo.trim()}
+                          </span>
+                        ) : (
+                          <span
+                            className="absolute bottom-0.5 left-0.5 w-2 h-2 rounded-full bg-amber-400 shadow"
+                            title="Design No. not tagged yet"
+                          />
+                        )}
+
+                        {/* Bottom-right: Crop button */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCroppingPhotoId(photo.id);
+                          }}
+                          className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-md bg-indigo-600/90 hover:bg-indigo-500 text-white flex items-center justify-center cursor-pointer shadow"
+                          title="Crop, Rotate & Enhance photo"
+                        >
+                          <Crop className="w-3 h-3" />
+                        </button>
+
+                        {/* Top-right: Remove button */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemovePhoto(photo.id);
+                          }}
+                          className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 text-white flex items-center justify-center cursor-pointer"
+                          title="Remove photo"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                        </button>
+
+                        {photo.status === 'uploading' && (
+                          <div className="absolute inset-0 bg-black/45 flex items-center justify-center pointer-events-none">
+                            <Loader2 className="w-4 h-4 animate-spin text-white" />
+                          </div>
+                        )}
+                        {photo.status === 'error' && (
+                          <div className="absolute inset-0 bg-rose-900/70 flex items-center justify-center pointer-events-none">
+                            <AlertCircle className="w-4 h-4 text-rose-200" />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
-            {/* Optional Rack / Location Quick-Prompt */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className="flex-1 min-w-[160px] flex items-center gap-2 bg-zinc-900 border border-white/15 rounded-xl px-3 py-2">
-                <MapPin className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                <input
-                  type="text"
-                  value={draft.location}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, location: e.target.value }))}
-                  placeholder="Rack / Location (Optional)..."
-                  className="w-full bg-transparent text-white text-xs font-bold placeholder-white/40 outline-none"
-                />
-              </div>
+            {/* Per-Photo Unique Design No. & Rack/Location Bar */}
+            {selectedPhoto ? (
+              <div className="space-y-1.5 bg-zinc-900/80 border border-white/10 rounded-2xl p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300">
+                    Pic #{selectedPhotoIndex + 1} Tag
+                    {selectedPhotoIndex === 0 ? ' (Cover)' : ''}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {suggestedNextDesign && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdatePhotoMeta(selectedPhoto.id, {
+                            designNo: suggestedNextDesign,
+                          })
+                        }
+                        className="px-2 py-0.5 rounded-md bg-[#5d51e8]/30 hover:bg-[#5d51e8]/50 border border-[#8176ff]/40 text-indigo-200 text-[10px] font-black cursor-pointer"
+                        title="Use next sequential Design No."
+                      >
+                        +1 → {suggestedNextDesign}
+                      </button>
+                    )}
+                    {selectedPhotoIndex > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleSetCover(selectedPhotoIndex)}
+                        className="px-2 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/35 text-emerald-300 text-[10px] font-black flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Star className="w-2.5 h-2.5" />
+                        <span>Set Cover</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowDetailsDrawer((prev) => !prev)}
+                      className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/15 text-[10px] font-black text-white/80 flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <span>{showDetailsDrawer ? 'Hide' : 'Details'}</span>
+                      {showDetailsDrawer ? (
+                        <ChevronDown className="w-3 h-3" />
+                      ) : (
+                        <ChevronUp className="w-3 h-3" />
+                      )}
+                    </button>
+                  </div>
+                </div>
 
-              <button
-                type="button"
-                onClick={() => setShowDetailsDrawer((prev) => !prev)}
-                className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-white/15 text-[11px] font-extrabold text-white/80 flex items-center gap-1 cursor-pointer"
-              >
-                <span>{showDetailsDrawer ? 'Hide' : 'Details'}</span>
-                {showDetailsDrawer ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div
+                    className={`flex items-center gap-1.5 bg-zinc-950 border rounded-xl px-2.5 py-2 ${
+                      duplicatePhotoIds.has(selectedPhoto.id)
+                        ? 'border-rose-500'
+                        : 'border-white/15 focus-within:border-[#8176ff]'
+                    }`}
+                  >
+                    <Tag className="w-3.5 h-3.5 text-[#8176ff] flex-shrink-0" />
+                    <input
+                      type="text"
+                      value={selectedPhoto.designNo}
+                      onChange={(e) =>
+                        handleUpdatePhotoMeta(selectedPhoto.id, { designNo: e.target.value })
+                      }
+                      placeholder={`Design No. (#${selectedPhotoIndex + 1})`}
+                      className="w-full bg-transparent text-white text-xs font-bold placeholder-white/40 outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 bg-zinc-950 border border-white/15 focus-within:border-amber-400 rounded-xl px-2.5 py-2">
+                    <MapPin className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                    <input
+                      type="text"
+                      value={selectedPhoto.location}
+                      onChange={(e) =>
+                        handleUpdatePhotoMeta(selectedPhoto.id, { location: e.target.value })
+                      }
+                      placeholder={`Rack / Loc (#${selectedPhotoIndex + 1})`}
+                      className="w-full bg-transparent text-white text-xs font-bold placeholder-white/40 outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* Pre-Capture Default Rack / Location Quick-Prompt */
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex-1 min-w-[160px] flex items-center gap-2 bg-zinc-900 border border-white/15 rounded-xl px-3 py-2">
+                  <MapPin className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                  <input
+                    type="text"
+                    value={draft.location}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, location: e.target.value }))}
+                    placeholder="Default Rack / Location (carries to pics)..."
+                    className="w-full bg-transparent text-white text-xs font-bold placeholder-white/40 outline-none"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowDetailsDrawer((prev) => !prev)}
+                  className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-white/15 text-[11px] font-extrabold text-white/80 flex items-center gap-1 cursor-pointer"
+                >
+                  <span>{showDetailsDrawer ? 'Hide' : 'Details'}</span>
+                  {showDetailsDrawer ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            )}
 
             {/* 1-Tap Recent Rack Chips */}
             {recentRacks.length > 0 && (
@@ -1555,20 +1852,29 @@ function QuickCaptureStudio({
                 <span className="text-[9px] font-black uppercase text-white/40 flex-shrink-0">
                   Recent Racks:
                 </span>
-                {recentRacks.map((rack) => (
-                  <button
-                    key={rack}
-                    type="button"
-                    onClick={() => setDraft((prev) => ({ ...prev, location: rack }))}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black flex-shrink-0 cursor-pointer transition-all ${
-                      draft.location === rack
-                        ? 'bg-amber-400 text-slate-950'
-                        : 'bg-white/10 text-white/75 hover:bg-white/15'
-                    }`}
-                  >
-                    {rack}
-                  </button>
-                ))}
+                {recentRacks.map((rack) => {
+                  const activeRackValue = selectedPhoto ? selectedPhoto.location : draft.location;
+                  return (
+                    <button
+                      key={rack}
+                      type="button"
+                      onClick={() => {
+                        if (selectedPhoto) {
+                          handleUpdatePhotoMeta(selectedPhoto.id, { location: rack });
+                        } else {
+                          setDraft((prev) => ({ ...prev, location: rack }));
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-black flex-shrink-0 cursor-pointer transition-all ${
+                        activeRackValue === rack
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-white/10 text-white/75 hover:bg-white/15'
+                      }`}
+                    >
+                      {rack}
+                    </button>
+                  );
+                })}
               </div>
             )}
 
@@ -1679,7 +1985,7 @@ function QuickCaptureStudio({
               <button
                 type="button"
                 disabled={totalItemsReady === 0 || saving}
-                onClick={handleSaveAndGetLinks}
+                onClick={() => handleSaveAndGetLinks(false)}
                 className="flex-1 py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#25D366] to-emerald-600 hover:from-[#1fbd5b] hover:to-emerald-700 disabled:opacity-40 text-white text-xs font-black shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-all"
               >
                 {saving ? (
@@ -1700,6 +2006,216 @@ function QuickCaptureStudio({
             </div>
           </div>
         </>
+      )}
+
+      {/* Tag All Pics Batch Review Sheet */}
+      {showTagAllSheet && (
+        <div className="fixed inset-0 z-[94] bg-black/90 backdrop-blur-md flex flex-col text-white">
+          <div className="px-4 py-3 bg-zinc-950 border-b border-white/10 flex items-center justify-between gap-2 flex-shrink-0">
+            <div className="text-left min-w-0">
+              <h4 className="text-sm font-black truncate">
+                Tag Design No. &amp; Rack ({draft.photos.length} Pics)
+              </h4>
+              <p className="text-[10px] font-bold text-white/55">
+                Each pic saves its own unique Design No. &amp; Rack/Location
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowTagAllSheet(false)}
+              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+              title="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Quick Bulk Helpers */}
+          <div className="px-4 py-2.5 bg-zinc-900/70 border-b border-white/10 flex items-center gap-2 flex-wrap flex-shrink-0">
+            <button
+              type="button"
+              onClick={handleAutoSequenceDesigns}
+              className="px-3 py-1.5 rounded-xl bg-[#5d51e8]/30 hover:bg-[#5d51e8]/45 border border-[#8176ff]/40 text-indigo-200 text-[11px] font-black cursor-pointer"
+            >
+              Auto-Sequence (+1)
+            </button>
+            <button
+              type="button"
+              onClick={handleApplyRackToEmpty}
+              className="px-3 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-200 text-[11px] font-black cursor-pointer"
+            >
+              Apply Rack to Empty
+            </button>
+            {duplicatePhotoIds.size > 0 && (
+              <span className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[10px] font-black">
+                <AlertTriangle className="w-3 h-3" />
+                Fix duplicate Design Nos.
+              </span>
+            )}
+          </div>
+
+          {/* Per-Photo Rows */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            {draft.photos.map((photo, idx) => {
+              const isDup = duplicatePhotoIds.has(photo.id);
+              return (
+                <div
+                  key={photo.id}
+                  className={`p-3 rounded-2xl bg-zinc-900 border flex items-start gap-3 ${
+                    isDup ? 'border-rose-500' : 'border-white/10'
+                  }`}
+                >
+                  <div className="relative w-20 h-20 rounded-xl overflow-hidden flex-shrink-0 border border-white/15">
+                    <img
+                      src={photo.previewUrl}
+                      alt={`Pic ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute top-1 left-1 bg-black/75 text-white text-[9px] font-black px-1.5 py-0.5 rounded">
+                      #{idx + 1}
+                    </span>
+                    {idx === 0 && (
+                      <span className="absolute bottom-1 left-1 bg-emerald-500 text-white text-[8px] font-black px-1 rounded">
+                        ★ Cover
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[9px] font-black uppercase text-white/50 mb-1">
+                          Design No. (Unique)
+                        </label>
+                        <input
+                          type="text"
+                          value={photo.designNo}
+                          onChange={(e) =>
+                            handleUpdatePhotoMeta(photo.id, { designNo: e.target.value })
+                          }
+                          placeholder={`e.g. 10${idx + 1}`}
+                          className={`w-full px-3 py-2 rounded-xl bg-zinc-950 border text-xs font-bold text-white outline-none ${
+                            isDup
+                              ? 'border-rose-500 text-rose-200'
+                              : 'border-white/15 focus:border-[#8176ff]'
+                          }`}
+                        />
+                        {isDup && (
+                          <p className="text-[9px] font-black text-rose-400 mt-0.5">
+                            Duplicate Design No. — must be unique
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-[9px] font-black uppercase text-white/50 mb-1">
+                          Rack / Location
+                        </label>
+                        <input
+                          type="text"
+                          value={photo.location}
+                          onChange={(e) =>
+                            handleUpdatePhotoMeta(photo.id, { location: e.target.value })
+                          }
+                          placeholder="e.g. R-12"
+                          className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-white/15 focus:border-amber-400 text-xs font-bold text-white outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleSetCover(idx)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                        >
+                          <Star className="w-3 h-3" />
+                          <span>Set Cover</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setCroppingPhotoId(photo.id)}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-200 text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                      >
+                        <Crop className="w-3 h-3" />
+                        <span>Crop</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePhoto(photo.id)}
+                        className="ml-auto px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="p-4 bg-zinc-950 border-t border-white/10 flex items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowTagAllSheet(false)}
+              className="flex-1 py-3 rounded-2xl bg-white/10 hover:bg-white/15 text-white text-xs font-black cursor-pointer"
+            >
+              Back to Camera
+            </button>
+            <button
+              type="button"
+              disabled={duplicatePhotoIds.size > 0 || saving}
+              onClick={() => handleSaveAndGetLinks(true)}
+              className="flex-1 py-3 rounded-2xl bg-[#25D366] hover:bg-[#1fbd5b] disabled:opacity-40 text-white text-xs font-black cursor-pointer"
+            >
+              Save &amp; Link ({totalItemsReady})
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Non-Blocking Reminder when Pics are Missing Design No. */}
+      {showMissingDesignConfirm && (
+        <div className="fixed inset-0 z-[95] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-3xl bg-zinc-900 border border-white/15 p-5 space-y-4 text-left shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center flex-shrink-0">
+                <Tag className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-sm font-black text-white">
+                  {missingDesignCount} pic{missingDesignCount > 1 ? 's' : ''} without Design No.
+                </h4>
+                <p className="text-xs font-semibold text-white/65 mt-1 leading-relaxed">
+                  Add Design No. &amp; Rack now so nobody has to check these pieces again later — or
+                  save immediately if urgent.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMissingDesignConfirm(false);
+                  setShowTagAllSheet(true);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-[#5d51e8] hover:bg-[#4b3fd3] text-white text-xs font-black cursor-pointer"
+              >
+                Tag Now
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveAndGetLinks(true)}
+                className="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-black cursor-pointer"
+              >
+                Save Anyway
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Instant Cover Photo + Temp Link WhatsApp Share Modal */}

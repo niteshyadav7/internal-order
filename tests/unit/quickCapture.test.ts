@@ -12,6 +12,11 @@ import {
 } from '../../app/lib/tempShare';
 import { getSizedImageUrl } from '../../app/lib/image';
 import { getProductShareUrl } from '../../app/lib/shareProduct';
+import {
+  suggestNextDesignNo,
+  findDuplicateDesignNos,
+  buildQuickCaptureMediaAndVariants,
+} from '../../app/lib/quickCaptureHelpers';
 
 describe('Busy / Excel Barcode Master Parser', () => {
   it('auto-detects standard Busy & Excel column headers', () => {
@@ -130,5 +135,60 @@ describe('Sized Image URL Delivery Optimization', () => {
 
     const fbUrl = 'https://firebasestorage.googleapis.com/v0/b/demo/o/saree.webp?alt=media&token=abc';
     expect(getSizedImageUrl(fbUrl, 'zoom')).toBe(fbUrl);
+  });
+});
+
+describe('Per-Photo Design No. & Location Helpers', () => {
+  it('suggests next sequential design numbers cleanly', () => {
+    expect(suggestNextDesignNo('101')).toBe('102');
+    expect(suggestNextDesignNo('D-09')).toBe('D-10');
+    expect(suggestNextDesignNo('K-009')).toBe('K-010');
+    expect(suggestNextDesignNo('A12')).toBe('A13');
+    expect(suggestNextDesignNo('Floral')).toBeNull();
+    expect(suggestNextDesignNo('')).toBeNull();
+  });
+
+  it('detects duplicate non-empty design numbers case-insensitively', () => {
+    const dups = findDuplicateDesignNos([
+      { id: 'p1', designNo: 'D-101' },
+      { id: 'p2', designNo: 'd-101 ' },
+      { id: 'p3', designNo: 'D-102' },
+      { id: 'p4', designNo: '' },
+      { id: 'p5', designNo: '   ' },
+    ]);
+    expect(Array.from(dups).sort()).toEqual(['p1', 'p2']);
+  });
+
+  it('builds unique per-photo images, variants, and summaries with fallback support', () => {
+    const res = buildQuickCaptureMediaAndVariants(
+      [
+        { id: 'p1', url: 'https://cdn/1.webp', designNo: '101', location: 'R-12' },
+        { id: 'p2', url: 'https://cdn/2.webp', designNo: '205', location: 'R-15' },
+        { id: 'p3', url: 'https://cdn/3.webp', designNo: '', location: '' },
+      ],
+      { fallbackDesign: '', fallbackLocation: 'R-10', idPrefix: 'v_test' }
+    );
+
+    expect(res.images.map((i) => i.label)).toEqual(['Design 101', 'Design 205', 'Image 3']);
+    expect(res.variants[0]).toMatchObject({
+      name: '101',
+      designNo: '101',
+      location: 'R-12',
+      imageIndex: 0,
+    });
+    expect(res.variants[1]).toMatchObject({
+      name: '205',
+      designNo: '205',
+      location: 'R-15',
+      imageIndex: 1,
+    });
+    expect(res.variants[2]).toMatchObject({
+      name: 'Model 3',
+      designNo: 'Model 3',
+      location: 'R-10',
+      imageIndex: 2,
+    });
+    expect(res.summaryDesign).toBe('101, 205');
+    expect(res.summaryLocation).toBe('R-10');
   });
 });

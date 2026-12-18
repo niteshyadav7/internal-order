@@ -206,23 +206,38 @@ export async function POST(request: NextRequest) {
         : [];
 
       const startIdx = currentImages.length;
+      type IncomingAppendImage = {
+        url: string;
+        label?: string;
+        designNo?: string;
+        location?: string;
+      };
+      const typedNewImages = newImages as IncomingAppendImage[];
+
       const mergedImages = [
         ...currentImages,
-        ...newImages.map((img: { url: string; label?: string }, i: number) => ({
-          url: img.url,
-          label: img.label || `Image ${startIdx + i + 1}`,
-        })),
+        ...typedNewImages.map((img, i) => {
+          const dNo = (img.designNo || '').trim();
+          return {
+            url: img.url,
+            label: img.label || (dNo ? `Design ${dNo}` : `Image ${startIdx + i + 1}`),
+          };
+        }),
       ];
 
       const now = new Date().toISOString();
-      const addedVariants = newImages.map((_: unknown, i: number) => {
+      const addedVariants = typedNewImages.map((img, i) => {
         const idx = startIdx + i;
+        const photoDesignNo = (img.designNo || '').trim();
+        const photoLocation = (img.location || '').trim();
         return {
           id: `v_qc_${Date.now()}_${idx}`,
-          name: `Model ${idx + 1}`,
+          name: photoDesignNo || `Model ${idx + 1}`,
           imageIndex: idx,
-          location: location || existing.location || '',
-          designNo: existing.design ? `${existing.design}-${idx + 1}` : `Model ${idx + 1}`,
+          location: photoLocation || location || existing.location || '',
+          designNo:
+            photoDesignNo ||
+            (existing.design ? `${existing.design}-${idx + 1}` : `Model ${idx + 1}`),
           inStock: true,
         };
       });

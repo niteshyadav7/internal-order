@@ -165,6 +165,59 @@ describe('Quick Capture, Busy Barcode Master & Temp Share APIs', () => {
     expect(json.product.tempShareExpiresAt).toBeTruthy();
   });
 
+  it('POST /api/db/products appendImages preserves unique per-photo designNo and location on each appended variant', async () => {
+    mockProduct.findUnique.mockResolvedValueOnce({
+      id: 'prod-exist-1',
+      nameEn: 'Existing Banarasi',
+      imageUrl: 'https://cdn/old1.webp',
+      images: [{ url: 'https://cdn/old1.webp', label: 'Design 100' }],
+      variants: [
+        { id: 'v_old_0', name: '100', imageIndex: 0, location: 'R-1', designNo: '100', inStock: true },
+      ],
+      location: 'R-1',
+      design: '100',
+      tempShareToken: 'tok_existing',
+      tempShareExpiresAt: new Date(Date.now() + 86400_000).toISOString(),
+    });
+    mockProduct.update.mockImplementation(async ({ data }: any) => ({
+      id: 'prod-exist-1',
+      ...data,
+    }));
+
+    const req = new NextRequest('http://localhost:3000/api/db/products', {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'appendImages',
+        productId: 'prod-exist-1',
+        location: 'R-1',
+        newImages: [
+          { url: 'https://cdn/new1.webp', designNo: '101', location: 'R-12' },
+          { url: 'https://cdn/new2.webp', designNo: '205', location: 'R-18' },
+        ],
+      }),
+    });
+
+    const res = await postDbProducts(req);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.product.images).toHaveLength(3);
+    expect(json.product.images[1].label).toBe('Design 101');
+    expect(json.product.images[2].label).toBe('Design 205');
+    expect(json.product.variants[1]).toMatchObject({
+      name: '101',
+      designNo: '101',
+      location: 'R-12',
+      imageIndex: 1,
+    });
+    expect(json.product.variants[2]).toMatchObject({
+      name: '205',
+      designNo: '205',
+      location: 'R-18',
+      imageIndex: 2,
+    });
+  });
+
   it('POST /api/upload/sign returns signed Cloudinary params when configured', async () => {
     const prevName = process.env.CLOUDINARY_CLOUD_NAME;
     const prevKey = process.env.CLOUDINARY_API_KEY;
