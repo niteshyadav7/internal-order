@@ -12,13 +12,13 @@ export async function GET() {
           success: true,
           settings: {
             categories: settings.categories,
-            priceRangePct: settings.priceRangePct,
+            priceRangePct: settings.priceRangePct ?? 0,
           },
         }
       : {
           success: true,
           settings: {
-            priceRangePct: 5,
+            priceRangePct: 0,
             categories: [],
           },
         };

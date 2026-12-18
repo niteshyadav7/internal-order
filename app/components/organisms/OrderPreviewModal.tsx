@@ -33,7 +33,7 @@ export default function OrderPreviewModal({
   onConfirmOrder,
   submittingOrder,
   lang,
-  priceRangePct = 5,
+  priceRangePct = 0,
   isGuest = false,
   onWhatsAppOrder,
 }: OrderPreviewModalProps) {

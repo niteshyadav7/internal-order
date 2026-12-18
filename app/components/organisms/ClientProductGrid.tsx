@@ -40,7 +40,7 @@ function ReelProductCard({
   searchQuery,
   onSearchChange,
   isFilterActive,
-  priceRangePct = 5,
+  priceRangePct = 0,
   activeReelIdx,
   readOnly = false,
   onShareProduct,
@@ -291,7 +291,7 @@ function ReelProductCard({
           {/* Price — vibrant green accent */}
           <div className="flex items-baseline gap-1.5">
             <span className="text-xl font-black text-emerald-400 drop-shadow-md">
-              {getPriceRange(product.price, product.priceRangePct !== undefined ? product.priceRangePct : priceRangePct, (product as any).minPrice, (product as any).maxPrice)}
+              {getPriceRange(product.price, (product.priceRangePct !== undefined && product.priceRangePct !== null) ? product.priceRangePct : priceRangePct, (product as any).minPrice, (product as any).maxPrice)}
             </span>
             <span className="text-xs font-extrabold text-emerald-400/40">
               / {product.unit}
@@ -498,7 +498,7 @@ export default function ClientProductGrid({
   profileName,
   getProductIcon,
   categoriesList = [],
-  priceRangePct = 5,
+  priceRangePct = 0,
   onLoadMore,
   hasMore = false,
   readOnly = false,
@@ -1576,7 +1576,7 @@ export default function ClientProductGrid({
                         </span>
                         <div className="flex items-baseline gap-1">
                           <span className="text-xs sm:text-sm font-black text-slate-955 dark:text-white">
-                            {getPriceRange(product.price, product.priceRangePct !== undefined ? product.priceRangePct : priceRangePct, (product as any).minPrice, (product as any).maxPrice)}
+                            {getPriceRange(product.price, (product.priceRangePct !== undefined && product.priceRangePct !== null) ? product.priceRangePct : priceRangePct, (product as any).minPrice, (product as any).maxPrice)}
                           </span>
                           <span className="text-[10px] font-extrabold text-slate-400">
                             / {product.unit}

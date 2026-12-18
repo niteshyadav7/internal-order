@@ -117,6 +117,40 @@ export function autoDetectBusyColumns(headers: string[]): BusyColumnMapping {
 }
 
 /**
+ * Strips a leading 'B' / 'b' prefix (plus optional '-', '_', or space) when followed by a digit,
+ * because Busy-printed physical barcode stickers prepend 'B' (e.g. "B37914" or "B-37914")
+ * while catalog & Busy master uniqueness is stored WITHOUT the leading 'B' ("37914").
+ * Leaves ordinary words starting with B (e.g. "BALAJI", "BANARASI") untouched.
+ */
+export function normalizeBarcode(raw: unknown): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/^[bB][-\s_]*(?=\d)/, '');
+}
+
+/**
+ * Builds deduplicated DB lookup variants for a scanned/typed barcode so lookups match
+ * both clean without-B codes ("37914") and any legacy rows that were saved with "B37914".
+ */
+export function getBarcodeLookupVariants(raw: unknown): string[] {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return [];
+  const normalized = normalizeBarcode(trimmed);
+  const candidates = [
+    normalized,
+    normalized.toUpperCase(),
+    normalized.toLowerCase(),
+    trimmed,
+    trimmed.toUpperCase(),
+    trimmed.toLowerCase(),
+  ];
+  if (/^\d/.test(normalized)) {
+    candidates.push(`B${normalized}`, `b${normalized}`);
+  }
+  return Array.from(new Set(candidates.filter(Boolean)));
+}
+
+/**
  * Parses currency/rate strings like "₹ 1,250.00", "850/-", or numbers safely.
  */
 export function parseRateNumber(raw: unknown): number {
@@ -144,7 +178,7 @@ export function mapRowsToBarcodeMaster(
 
   for (const row of rows) {
     const rawBarcode = mapping.barcode ? row[mapping.barcode] : undefined;
-    const barcode = String(rawBarcode ?? '').trim();
+    const barcode = normalizeBarcode(rawBarcode);
     if (!barcode) {
       skippedCount++;
       continue;

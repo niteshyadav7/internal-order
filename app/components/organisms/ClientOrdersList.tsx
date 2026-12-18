@@ -15,7 +15,7 @@ export default function ClientOrdersList({
   orders,
   onCancelOrder,
   onUpdateOrder,
-  priceRangePct = 5
+  priceRangePct = 0
 }: ClientOrdersListProps) {
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
   const [editItems, setEditItems] = useState<OrderItem[]>([]);
@@ -147,7 +147,7 @@ export default function ClientOrdersList({
                             minTotal += item.minPrice * qty;
                             maxTotal += item.maxPrice * qty;
                           } else {
-                            const itemPct = item.priceRangePct !== undefined ? item.priceRangePct : priceRangePct;
+                            const itemPct = (item.priceRangePct !== undefined && item.priceRangePct !== null) ? item.priceRangePct : priceRangePct;
                             const factor = itemPct / 100;
                             minTotal += item.price * (1 - factor) * qty;
                             maxTotal += item.price * (1 + factor) * qty;
@@ -210,7 +210,7 @@ export default function ClientOrdersList({
                         </div>
 
                         <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white whitespace-nowrap ml-2">
-                          {getPriceRange(item.price * item.quantity, item.priceRangePct !== undefined ? item.priceRangePct : priceRangePct, item.minPrice ? item.minPrice * item.quantity : undefined, item.maxPrice ? item.maxPrice * item.quantity : undefined)}
+                          {getPriceRange(item.price * item.quantity, (item.priceRangePct !== undefined && item.priceRangePct !== null) ? item.priceRangePct : priceRangePct, item.minPrice ? item.minPrice * item.quantity : undefined, item.maxPrice ? item.maxPrice * item.quantity : undefined)}
                         </span>
                       </div>
                     );
@@ -292,7 +292,7 @@ export default function ClientOrdersList({
                             )}
                           </p>
                           <p className="text-[10px] text-slate-400 font-bold">
-                            {getPriceRange(item.price, item.priceRangePct !== undefined ? item.priceRangePct : priceRangePct, item.minPrice, item.maxPrice)} / {item.unit}
+                            {getPriceRange(item.price, (item.priceRangePct !== undefined && item.priceRangePct !== null) ? item.priceRangePct : priceRangePct, item.minPrice, item.maxPrice)} / {item.unit}
                             {item.code ? ` | Code: ${item.code}` : ''}
                             {(item.designNo || item.design) ? ` | Design: ${item.designNo || item.design}` : ''}
                           </p>

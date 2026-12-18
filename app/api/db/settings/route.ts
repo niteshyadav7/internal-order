@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 const DEFAULT_SETTINGS = {
   categories: ['Electronics', 'Fashion', 'Home & Kitchen', 'Beauty & Care', 'Furniture & Decor', 'Fitness'],
-  priceRangePct: 5,
+  priceRangePct: 0,
 };
 
 export async function GET() {

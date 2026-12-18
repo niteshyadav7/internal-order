@@ -25,7 +25,7 @@ export default function ProductDetailSheet({
   selectedVariantName,
   onToggleSelect,
   lang,
-  priceRangePct = 5,
+  priceRangePct = 0,
   readOnly = false
 }: ProductDetailSheetProps) {
   const [activeImageIdx, setActiveImageIdx] = useState(0);
@@ -274,7 +274,7 @@ export default function ProductDetailSheet({
               </h2>
               <div className="flex items-baseline gap-1 pt-1">
                 <span className="text-lg font-black text-[#5d51e8] dark:text-indigo-400">
-                  {getPriceRange(product.price, product.priceRangePct !== undefined ? product.priceRangePct : priceRangePct, (product as any).minPrice, (product as any).maxPrice)}
+                  {getPriceRange(product.price, (product.priceRangePct !== undefined && product.priceRangePct !== null) ? product.priceRangePct : priceRangePct, (product as any).minPrice, (product as any).maxPrice)}
                 </span>
                 <span className="text-xs font-extrabold text-slate-400">
                   / {product.unit}
@@ -352,7 +352,7 @@ export default function ProductDetailSheet({
             <div className="text-left">
               <span className="text-[10px] uppercase font-black tracking-wider text-slate-400">Total Price</span>
               <p className="text-base font-black text-slate-900 dark:text-white leading-none mt-0.5">
-                {getPriceRange(product.price, product.priceRangePct !== undefined ? product.priceRangePct : priceRangePct, (product as any).minPrice, (product as any).maxPrice)}
+                {getPriceRange(product.price, (product.priceRangePct !== undefined && product.priceRangePct !== null) ? product.priceRangePct : priceRangePct, (product as any).minPrice, (product as any).maxPrice)}
               </p>
             </div>
 
@@ -383,7 +383,7 @@ export default function ProductDetailSheet({
             <div className="text-left">
               <span className="text-[10px] uppercase font-black tracking-wider text-slate-400">Price Range</span>
               <p className="text-base font-black text-slate-900 dark:text-white leading-none mt-0.5">
-                {getPriceRange(product.price, product.priceRangePct !== undefined ? product.priceRangePct : priceRangePct, (product as any).minPrice, (product as any).maxPrice)}
+                {getPriceRange(product.price, (product.priceRangePct !== undefined && product.priceRangePct !== null) ? product.priceRangePct : priceRangePct, (product as any).minPrice, (product as any).maxPrice)}
               </p>
             </div>
             <button

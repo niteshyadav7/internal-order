@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '../../../lib/prisma';
 import { canPubliclyViewProduct } from '../../../lib/tempShare';
+import { getBarcodeLookupVariants } from '../../../lib/busyParser';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,15 +22,14 @@ export async function GET(
     const token = searchParams.get('token');
 
     const decodedId = decodeURIComponent(id).trim();
-    const upperCode = decodedId.toUpperCase();
+    const codeVariants = getBarcodeLookupVariants(decodedId);
 
     // Single DB query instead of 3 sequential roundtrips
     const product = await prisma.product.findFirst({
       where: {
         OR: [
           { id: decodedId },
-          { code: decodedId },
-          ...(upperCode !== decodedId ? [{ code: upperCode }] : []),
+          ...codeVariants.map((c) => ({ code: c })),
         ],
       },
     });

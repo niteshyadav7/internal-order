@@ -218,6 +218,25 @@ describe('Quick Capture, Busy Barcode Master & Temp Share APIs', () => {
     });
   });
 
+  it('GET /api/db/barcode-master strips leading B and matches clean barcode without B', async () => {
+    mockProduct.findFirst.mockResolvedValueOnce(null);
+    mockBarcodeMaster.findFirst.mockResolvedValueOnce({
+      barcode: '37914',
+      nameEn: 'SuperGirl',
+      price: 850,
+      category: 'LOOSEDYD',
+    });
+
+    const req = new NextRequest('http://localhost:3000/api/db/barcode-master?code=B37914');
+    const res = await getBarcodeMaster(req);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.normalizedCode).toBe('37914');
+    expect(json.found).toBe(true);
+    expect(json.masterItem.barcode).toBe('37914');
+  });
+
   it('POST /api/upload/sign returns signed Cloudinary params when configured', async () => {
     const prevName = process.env.CLOUDINARY_CLOUD_NAME;
     const prevKey = process.env.CLOUDINARY_API_KEY;

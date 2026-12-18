@@ -348,26 +348,50 @@ export interface OrderItem {
   pickedAt?: string;
 }
 
-export function getPriceRange(price: number, pct: number = 5, minPrice?: number, maxPrice?: number): string {
+export function resolveEffectivePriceRangePct(
+  itemPct?: number | null,
+  globalPct?: number | null
+): number {
+  if (typeof itemPct === 'number' && Number.isFinite(itemPct) && itemPct >= 0) {
+    return itemPct;
+  }
+  if (typeof globalPct === 'number' && Number.isFinite(globalPct) && globalPct >= 0) {
+    return globalPct;
+  }
+  return 0;
+}
+
+export function getPriceRange(
+  price: number,
+  pct: number | null = 0,
+  minPrice?: number | null,
+  maxPrice?: number | null
+): string {
   if (!price || price <= 0) return 'N/A';
-  if (minPrice !== undefined && maxPrice !== undefined && minPrice !== null && maxPrice !== null && minPrice > 0 && maxPrice > 0) {
+  if (
+    minPrice !== undefined &&
+    maxPrice !== undefined &&
+    minPrice !== null &&
+    maxPrice !== null &&
+    minPrice > 0 &&
+    maxPrice > 0
+  ) {
+    if (minPrice === maxPrice) {
+      return `₹${minPrice.toLocaleString('en-IN')}`;
+    }
     return `₹${minPrice.toLocaleString('en-IN')} - ₹${maxPrice.toLocaleString('en-IN')}`;
   }
-  if (pct === 0) {
-    return `₹${price.toLocaleString('en-IN')} - ₹${price.toLocaleString('en-IN')}`;
+
+  const safePct = typeof pct === 'number' && Number.isFinite(pct) && pct > 0 ? pct : 0;
+  if (safePct === 0) {
+    return `₹${price.toLocaleString('en-IN')}`;
   }
-  const factor = pct / 100;
-  let min = price * (1 - factor);
-  let max = price * (1 + factor);
-  if (price >= 10000) {
-    min = Math.floor(min / 1000) * 1000;
-    max = Math.ceil(max / 1000) * 1000;
-  } else if (price >= 1000) {
-    min = Math.floor(min / 100) * 100;
-    max = Math.ceil(max / 100) * 100;
-  } else {
-    min = Math.floor(min / 10) * 10;
-    max = Math.ceil(max / 10) * 10;
+
+  const factor = safePct / 100;
+  const min = Math.max(0, Math.round(price * (1 - factor)));
+  const max = Math.round(price * (1 + factor));
+  if (min === max) {
+    return `₹${min.toLocaleString('en-IN')}`;
   }
   return `₹${min.toLocaleString('en-IN')} - ₹${max.toLocaleString('en-IN')}`;
 }
@@ -875,7 +899,7 @@ export interface GlobalSettings {
 
 const DEFAULT_SETTINGS: GlobalSettings = {
   categories: ['Electronics', 'Fashion', 'Home & Kitchen', 'Beauty & Care', 'Furniture & Decor', 'Fitness'],
-  priceRangePct: 5,
+  priceRangePct: 0,
 };
 
 export async function getGlobalSettings(): Promise<GlobalSettings> {
@@ -884,7 +908,7 @@ export async function getGlobalSettings(): Promise<GlobalSettings> {
     if (res.settings) {
       return {
         categories: res.settings.categories?.length ? res.settings.categories : DEFAULT_SETTINGS.categories,
-        priceRangePct: res.settings.priceRangePct !== undefined ? res.settings.priceRangePct : DEFAULT_SETTINGS.priceRangePct,
+        priceRangePct: res.settings.priceRangePct ?? DEFAULT_SETTINGS.priceRangePct,
       };
     }
   } catch (err) {
@@ -899,7 +923,7 @@ export async function getGlobalSettings(): Promise<GlobalSettings> {
         if (json.settings) {
           return {
             categories: json.settings.categories?.length ? json.settings.categories : DEFAULT_SETTINGS.categories,
-            priceRangePct: json.settings.priceRangePct !== undefined ? json.settings.priceRangePct : DEFAULT_SETTINGS.priceRangePct,
+            priceRangePct: json.settings.priceRangePct ?? DEFAULT_SETTINGS.priceRangePct,
           };
         }
       }

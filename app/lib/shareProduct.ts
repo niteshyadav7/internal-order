@@ -1,4 +1,4 @@
-import { formatPriceRange, SITE_URL } from './constants';
+import { formatPriceRange, resolveEffectivePriceRangePct, SITE_URL } from './constants';
 import { transformImageUrl, getSizedImageUrl } from './image';
 
 export interface ShareableProduct {
@@ -76,7 +76,7 @@ export function buildProductShareMessage(
   const {
     origin,
     includePrice = true,
-    priceRangePct = 5,
+    priceRangePct = 0,
     customNote = '',
   } = options;
 
@@ -99,8 +99,7 @@ export function buildProductShareMessage(
   }
 
   if (includePrice && product.price > 0) {
-    const pct =
-      product.priceRangePct !== undefined ? product.priceRangePct : priceRangePct;
+    const pct = resolveEffectivePriceRangePct(product.priceRangePct, priceRangePct);
     const priceText = formatPriceRange(
       product.price,
       pct,

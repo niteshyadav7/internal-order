@@ -373,7 +373,7 @@ export default function AdminDashboard() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsCategories, setSettingsCategories] = useState<string[]>([]);
   const [settingsNewCategory, setSettingsNewCategory] = useState('');
-  const [settingsPriceRangePct, setSettingsPriceRangePct] = useState('5');
+  const [settingsPriceRangePct, setSettingsPriceRangePct] = useState('0');
 
   // Product price range inputs (overrides)
   const [newProdPriceRangePct, setNewProdPriceRangePct] = useState('');
@@ -617,7 +617,7 @@ export default function AdminDashboard() {
       const settings = await dispatch(loadGlobalSettingsThunk()).unwrap() as any;
       const cats = settings.categories || [];
       setSettingsCategories(cats);
-      setSettingsPriceRangePct(String(settings.priceRangePct || 5));
+      setSettingsPriceRangePct(String(settings.priceRangePct ?? 0));
       if (cats.length > 0) {
         setNewProdCategory(cats[0]);
       }
@@ -3091,7 +3091,7 @@ export default function AdminDashboard() {
                               B2B Price Range Setup (Optional)
                             </h4>
                             <p className="text-[9px] text-slate-400 font-bold leading-normal">
-                              Specify custom variance percentage or absolute Min/Max bounds. Otherwise, defaults to global ±{globalSettings?.priceRangePct || 5}%.
+                              Specify custom variance percentage or absolute Min/Max bounds. Otherwise, defaults to global ±{globalSettings?.priceRangePct ?? 0}%.
                             </p>
                           </div>
 
@@ -3193,7 +3193,7 @@ export default function AdminDashboard() {
                                 const unit = newProdUnit || 'Unit';
 
                                 const pct = parseFloat(newProdPriceRangePct);
-                                const finalPct = !isNaN(pct) && pct >= 0 && pct <= 100 ? pct : (globalSettings?.priceRangePct || 5);
+                                const finalPct = !isNaN(pct) && pct >= 0 && pct <= 100 ? pct : (globalSettings?.priceRangePct ?? 0);
                                 const displayRange = getPriceRange(price, finalPct, !isNaN(minVal) ? minVal : undefined, !isNaN(maxVal) ? maxVal : undefined);
                                 const reason = (!isNaN(minVal) && !isNaN(maxVal) && minVal > 0 && maxVal > 0)
                                   ? 'Custom Min/Max overrides'
@@ -3672,7 +3672,7 @@ export default function AdminDashboard() {
                 <ProductBarcodesTab
                   products={productsList}
                   categories={settingsCategories}
-                  priceRangePct={globalSettings?.priceRangePct || 5}
+                  priceRangePct={globalSettings?.priceRangePct ?? 0}
                   loading={loadingProducts}
                 />
               </div>
@@ -4042,7 +4042,7 @@ export default function AdminDashboard() {
         }}
         isSuperAdmin={!userProfile?.role || userProfile?.role === 'admin'}
         categories={settingsCategories}
-        priceRangePct={globalSettings?.priceRangePct || 5}
+        priceRangePct={globalSettings?.priceRangePct ?? 0}
         onProductsSaved={() => {
           dispatch(fetchProductsThunk());
           setAdminToast({

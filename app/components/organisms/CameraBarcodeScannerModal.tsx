@@ -17,6 +17,7 @@ import {
   getHardwareZoomRange,
   applyHardwareZoom,
 } from '../../lib/cameraUtils';
+import { normalizeBarcode } from '../../lib/busyParser';
 
 interface CameraBarcodeScannerModalProps {
   isOpen: boolean;
@@ -110,7 +111,7 @@ function CameraBarcodeScannerContent({
 
   const handleSuccess = useCallback(
     (rawValue: string) => {
-      const cleaned = rawValue.trim();
+      const cleaned = normalizeBarcode(rawValue);
       if (!cleaned || detectedOnceRef.current) return;
       detectedOnceRef.current = true;
       if (typeof navigator !== 'undefined' && navigator.vibrate) {

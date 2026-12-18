@@ -1,4 +1,9 @@
-import { BALAJI_WHATSAPP_NUMBER, formatPriceRange, SITE_URL } from './constants';
+import {
+  BALAJI_WHATSAPP_NUMBER,
+  formatPriceRange,
+  resolveEffectivePriceRangePct,
+  SITE_URL,
+} from './constants';
 
 export const CART_STORAGE_KEY = 'balaji_catalog_cart';
 export const PENDING_ORDER_STORAGE_KEY = 'balaji_pending_order_flow';
@@ -93,7 +98,7 @@ export function buildOrderWhatsAppMessage(payload: WhatsAppOrderPayload): string
     customerEmail,
     firmName,
     customDetails = [],
-    priceRangePct = 5,
+    priceRangePct = 0,
   } = payload;
 
   const sections: string[] = [];
@@ -118,8 +123,7 @@ export function buildOrderWhatsAppMessage(payload: WhatsAppOrderPayload): string
 
   if (items.length > 0) {
     const itemLines = items.map((item, idx) => {
-      const pct =
-        item.priceRangePct !== undefined ? item.priceRangePct : priceRangePct;
+      const pct = resolveEffectivePriceRangePct(item.priceRangePct, priceRangePct);
       const priceText = formatPriceRange(
         item.price,
         pct,

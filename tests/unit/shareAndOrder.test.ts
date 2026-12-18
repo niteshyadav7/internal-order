@@ -59,7 +59,7 @@ describe('Share Product Helpers', () => {
     });
     expect(withPrice).toContain('*SuperGirl* (Code: 37914)');
     expect(withPrice).toContain('Category: LOOSEDYD | Brand: Balaji Royal');
-    expect(withPrice).toContain('₹850 - ₹850 / Pcs');
+    expect(withPrice).toContain('₹850 / Pcs');
     expect(withPrice).toContain('2 Designs Available');
     expect(withPrice).toContain(
       'https://balajitextiles.phyteam.com/?product=cmxj3ungj0000ky085m0tescw'

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { getPriceRange, DEFAULT_SYSTEM_ROLES } from '../../app/lib/db';
+import { getPriceRange, resolveEffectivePriceRangePct, DEFAULT_SYSTEM_ROLES } from '../../app/lib/db';
 
-describe('Pricing Helper (getPriceRange)', () => {
+describe('Pricing Helper (getPriceRange & resolveEffectivePriceRangePct)', () => {
   it('returns N/A for zero or negative prices', () => {
     expect(getPriceRange(0)).toBe('N/A');
     expect(getPriceRange(-50)).toBe('N/A');
@@ -9,25 +9,27 @@ describe('Pricing Helper (getPriceRange)', () => {
 
   it('uses explicit minPrice and maxPrice override when provided', () => {
     expect(getPriceRange(1000, 5, 850, 1150)).toBe('₹850 - ₹1,150');
+    expect(getPriceRange(1000, 5, 950, 950)).toBe('₹950');
   });
 
-  it('returns exact price range when pct is 0', () => {
-    expect(getPriceRange(1500, 0)).toBe('₹1,500 - ₹1,500');
+  it('returns exact single price when pct is 0, omitted, or null (no automatic variation)', () => {
+    expect(getPriceRange(1500)).toBe('₹1,500');
+    expect(getPriceRange(1500, 0)).toBe('₹1,500');
+    expect(getPriceRange(1500, null)).toBe('₹1,500');
   });
 
-  it('rounds to nearest 10 for prices under 1,000', () => {
-    // 500 ± 5% => 475..525 => floor(47.5)*10=470, ceil(52.5)*10=530
-    expect(getPriceRange(500, 5)).toBe('₹470 - ₹530');
+  it('computes exact percentage bounds when variance > 0 is explicitly set', () => {
+    expect(getPriceRange(500, 5)).toBe('₹475 - ₹525');
+    expect(getPriceRange(2500, 5)).toBe('₹2,375 - ₹2,625');
+    expect(getPriceRange(15000, 5)).toBe('₹14,250 - ₹15,750');
   });
 
-  it('rounds to nearest 100 for prices between 1,000 and 9,999', () => {
-    // 2500 ± 5% => 2375..2625 => 2300..2700
-    expect(getPriceRange(2500, 5)).toBe('₹2,300 - ₹2,700');
-  });
-
-  it('rounds to nearest 1,000 for prices >= 10,000', () => {
-    // 15000 ± 5% => 14250..15750 => 14000..16000
-    expect(getPriceRange(15000, 5)).toBe('₹14,000 - ₹16,000');
+  it('resolves effective variance without treating 0 as falsy or null as 0', () => {
+    expect(resolveEffectivePriceRangePct(undefined, undefined)).toBe(0);
+    expect(resolveEffectivePriceRangePct(null, 0)).toBe(0);
+    expect(resolveEffectivePriceRangePct(0, 5)).toBe(0);
+    expect(resolveEffectivePriceRangePct(null, 5)).toBe(5);
+    expect(resolveEffectivePriceRangePct(10, 0)).toBe(10);
   });
 });
 

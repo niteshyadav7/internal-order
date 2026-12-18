@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Product, ProductVariant, getPriceRange } from '../../lib/db';
 import { BarcodeSvg, downloadBarcodeSvg } from '../../lib/barcode';
+import { normalizeBarcode } from '../../lib/busyParser';
 import Button from '../atoms/Button';
 import Loader from '../atoms/Loader';
 import CameraBarcodeScannerModal from './CameraBarcodeScannerModal';
@@ -55,7 +56,7 @@ interface PrintableLabelItem {
 export default function ProductBarcodesTab({
   products,
   categories = [],
-  priceRangePct = 5,
+  priceRangePct = 0,
   loading = false,
 }: ProductBarcodesTabProps) {
   // Search & Filter States
@@ -191,14 +192,15 @@ export default function ProductBarcodesTab({
 
   // Lookup helper shared by Hardware Scanner Gun and Phone Camera Scanner
   const processScannedCode = (rawTerm: string) => {
-    const term = rawTerm.trim();
+    const term = normalizeBarcode(rawTerm);
     if (!term) return;
 
     const normalizedTerm = term.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-    // Find match by exact code, normalized code, base code prefix, or product name
+    // Find match by exact code, normalized (without leading B) code, base code prefix, or product name
     const match = labelItems.find((item) => {
-      const itemCodeLower = item.code.toLowerCase();
+      const itemClean = normalizeBarcode(item.code);
+      const itemCodeLower = itemClean.toLowerCase();
       const itemCodeNorm = itemCodeLower.replace(/[^a-z0-9]/g, '');
       return (
         itemCodeLower === term.toLowerCase() ||

@@ -5,9 +5,22 @@ export const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/+$/, '') ||
   'https://balajitextiles.phyteam.com';
 
+export function resolveEffectivePriceRangePct(
+  itemPct?: number | null,
+  globalPct?: number | null
+): number {
+  if (typeof itemPct === 'number' && Number.isFinite(itemPct) && itemPct >= 0) {
+    return itemPct;
+  }
+  if (typeof globalPct === 'number' && Number.isFinite(globalPct) && globalPct >= 0) {
+    return globalPct;
+  }
+  return 0;
+}
+
 export function formatPriceRange(
   price: number,
-  pct: number = 5,
+  pct: number | null = 0,
   minPrice?: number | null,
   maxPrice?: number | null
 ): string {
@@ -20,23 +33,22 @@ export function formatPriceRange(
     minPrice > 0 &&
     maxPrice > 0
   ) {
+    if (minPrice === maxPrice) {
+      return `₹${minPrice.toLocaleString('en-IN')}`;
+    }
     return `₹${minPrice.toLocaleString('en-IN')} - ₹${maxPrice.toLocaleString('en-IN')}`;
   }
-  if (pct === 0) {
-    return `₹${price.toLocaleString('en-IN')} - ₹${price.toLocaleString('en-IN')}`;
+
+  const safePct = typeof pct === 'number' && Number.isFinite(pct) && pct > 0 ? pct : 0;
+  if (safePct === 0) {
+    return `₹${price.toLocaleString('en-IN')}`;
   }
-  const factor = pct / 100;
-  let min = price * (1 - factor);
-  let max = price * (1 + factor);
-  if (price >= 10000) {
-    min = Math.floor(min / 1000) * 1000;
-    max = Math.ceil(max / 1000) * 1000;
-  } else if (price >= 1000) {
-    min = Math.floor(min / 100) * 100;
-    max = Math.ceil(max / 100) * 100;
-  } else {
-    min = Math.floor(min / 10) * 10;
-    max = Math.ceil(max / 10) * 10;
+
+  const factor = safePct / 100;
+  const min = Math.max(0, Math.round(price * (1 - factor)));
+  const max = Math.round(price * (1 + factor));
+  if (min === max) {
+    return `₹${min.toLocaleString('en-IN')}`;
   }
   return `₹${min.toLocaleString('en-IN')} - ₹${max.toLocaleString('en-IN')}`;
 }

@@ -308,7 +308,7 @@ export default function ProductApprovalModal({
                   Wholesale Price Range
                 </span>
                 <span className="text-lg font-black text-[#5d51e8] dark:text-indigo-400">
-                  {getPriceRange(product.price, product.priceRangePct ?? 5, product.minPrice, product.maxPrice)}
+                  {getPriceRange(product.price, product.priceRangePct ?? 0, product.minPrice, product.maxPrice)}
                 </span>
                 <span className="text-xs font-bold text-slate-400 ml-1">/ {product.unit}</span>
               </div>

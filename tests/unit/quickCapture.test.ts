@@ -4,6 +4,8 @@ import {
   parseRateNumber,
   mapRowsToBarcodeMaster,
   buildBusySampleCsv,
+  normalizeBarcode,
+  getBarcodeLookupVariants,
 } from '../../app/lib/busyParser';
 import {
   isValidTempShareToken,
@@ -190,5 +192,40 @@ describe('Per-Photo Design No. & Location Helpers', () => {
     });
     expect(res.summaryDesign).toBe('101, 205');
     expect(res.summaryLocation).toBe('R-10');
+  });
+});
+
+describe('Leading-B Barcode Normalization', () => {
+  it('strips leading B/b before digits (with optional separator) while preserving words starting with B', () => {
+    expect(normalizeBarcode('B37914')).toBe('37914');
+    expect(normalizeBarcode('b37914')).toBe('37914');
+    expect(normalizeBarcode('B-37914')).toBe('37914');
+    expect(normalizeBarcode('B 0045')).toBe('0045');
+    expect(normalizeBarcode('B37914-101')).toBe('37914-101');
+    expect(normalizeBarcode('37914')).toBe('37914');
+    expect(normalizeBarcode('BALAJI')).toBe('BALAJI');
+    expect(normalizeBarcode('BANARASI')).toBe('BANARASI');
+    expect(normalizeBarcode('')).toBe('');
+  });
+
+  it('deduplicates Busy CSV rows with and without leading B as the same barcode', () => {
+    const mapping = autoDetectBusyColumns(['Barcode', 'Item Name', 'Main Rate']);
+    const { items } = mapRowsToBarcodeMaster(
+      [
+        { Barcode: 'B37914', 'Item Name': 'Old Name', 'Main Rate': '800' },
+        { Barcode: '37914', 'Item Name': 'SuperGirl', 'Main Rate': '850' },
+      ],
+      mapping
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0].barcode).toBe('37914');
+    expect(items[0].nameEn).toBe('SuperGirl');
+  });
+
+  it('builds lookup variants matching both clean and legacy B-prefixed DB entries', () => {
+    const variants = getBarcodeLookupVariants('B37914');
+    expect(variants).toContain('37914');
+    expect(variants).toContain('B37914');
+    expect(variants).toContain('b37914');
   });
 });

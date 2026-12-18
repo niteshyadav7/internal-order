@@ -32,7 +32,7 @@ export default function ShareProductModal({
   product,
   isOpen,
   onClose,
-  priceRangePct = 5,
+  priceRangePct = 0,
 }: ShareProductModalProps) {
   if (!isOpen || !product) return null;
 
@@ -49,7 +49,7 @@ export default function ShareProductModal({
 function ShareProductModalContent({
   product,
   onClose,
-  priceRangePct = 5,
+  priceRangePct = 0,
 }: {
   product: ShareableProduct;
   onClose: () => void;

@@ -122,7 +122,7 @@ export async function buildProductMetadata(
   const title = `${product.nameEn}${product.code ? ` (${product.code})` : ''} - Balaji Textiles`;
   const priceText = formatPriceRange(
     product.price,
-    product.priceRangePct ?? 5,
+    product.priceRangePct ?? 0,
     product.minPrice,
     product.maxPrice
   );

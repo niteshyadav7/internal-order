@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '../../../lib/prisma';
 import { requireStaff } from '../../../lib/apiAuth';
+import { normalizeBarcode, getBarcodeLookupVariants } from '../../../lib/busyParser';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest) {
 
     // 1. Instant Barcode Lookup (used by Quick Shoot camera scanner)
     if (rawCode !== null) {
-      const code = rawCode.trim();
+      const code = normalizeBarcode(rawCode);
       if (!code) {
         return NextResponse.json(
           { success: false, error: 'code parameter is required' },
@@ -31,9 +32,7 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      const upper = code.toUpperCase();
-      const lower = code.toLowerCase();
-      const variants = Array.from(new Set([code, upper, lower]));
+      const variants = getBarcodeLookupVariants(rawCode);
 
       const [existingProduct, masterItem] = await Promise.all([
         prisma.product.findFirst({
@@ -74,6 +73,7 @@ export async function GET(request: NextRequest) {
 
       return NextResponse.json({
         success: true,
+        normalizedCode: code,
         found: Boolean(existingProduct || masterItem),
         existingProduct: existingProduct || null,
         masterItem: masterItem || null,
@@ -158,7 +158,7 @@ export async function POST(request: NextRequest) {
       const slice = rawItems.slice(i, i + CHUNK_SIZE);
       await Promise.all(
         slice.map(async (item: Record<string, unknown>) => {
-          const barcode = String(item?.barcode || '').trim();
+          const barcode = normalizeBarcode(item?.barcode);
           if (!barcode) return;
 
           const nameEn = String(item?.nameEn || '').trim() || `Item ${barcode}`;

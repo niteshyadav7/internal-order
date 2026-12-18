@@ -45,6 +45,7 @@ import {
   findDuplicateDesignNos,
   buildQuickCaptureMediaAndVariants,
 } from '../../lib/quickCaptureHelpers';
+import { normalizeBarcode } from '../../lib/busyParser';
 import ShareProductModal from './ShareProductModal';
 import ImageCropModal from './ImageCropModal';
 
@@ -161,7 +162,7 @@ function QuickCaptureStudio({
   performer,
   isSuperAdmin = false,
   categories = [],
-  priceRangePct = 5,
+  priceRangePct = 0,
   onProductsSaved,
 }: QuickCaptureModalProps) {
   const defaultCat = categories[0] || 'General';
@@ -355,7 +356,7 @@ function QuickCaptureStudio({
 
   // Lookup scanned barcode against existing Products + Busy BarcodeMaster
   const lookupBarcode = useCallback(async (rawCode: string) => {
-    const code = rawCode.trim();
+    const code = normalizeBarcode(rawCode);
     if (!code) return;
 
     setLookingUpBarcode(true);
@@ -1111,7 +1112,7 @@ function QuickCaptureStudio({
               images,
               variants,
               category: item.category.trim() || defaultCat,
-              code: item.barcode.trim() || null,
+              code: normalizeBarcode(item.barcode) || null,
               design: summaryDesign,
               location: summaryLocation,
               brand: item.brand.trim() || null,

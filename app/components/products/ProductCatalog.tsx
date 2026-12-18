@@ -846,7 +846,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
         customerName: profileName || user.displayName || 'Client',
         customerEmail: user.email || '',
         firmName: userFirmName,
-        priceRangePct: globalSettings?.priceRangePct || 5,
+        priceRangePct: globalSettings?.priceRangePct ?? 0,
       });
       setLastOrderWhatsAppUrl(waUrl);
       clearPendingOrderFlow();
@@ -1277,7 +1277,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
               orders={userOrders}
               onCancelOrder={handleCancelOrder}
               onUpdateOrder={handleUpdateOrder}
-              priceRangePct={globalSettings?.priceRangePct || 5}
+              priceRangePct={globalSettings?.priceRangePct ?? 0}
             />
           )
         ) : (
@@ -1301,7 +1301,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
             profileName={profileName}
             getProductIcon={getProductIcon}
             categoriesList={globalSettings?.categories || []}
-            priceRangePct={globalSettings?.priceRangePct || 5}
+            priceRangePct={globalSettings?.priceRangePct ?? 0}
             onLoadMore={handleLoadMoreProducts}
             hasMore={hasMore}
           />
@@ -1332,7 +1332,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
         isGuest={isVisitorGuest}
         submittingOrder={submittingOrder}
         lang={lang}
-        priceRangePct={globalSettings?.priceRangePct || 5}
+        priceRangePct={globalSettings?.priceRangePct ?? 0}
       />
 
       {/* Success Popup Modal */}

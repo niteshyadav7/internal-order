@@ -99,7 +99,7 @@ export default function SalesmanPortal() {
   }, [activeTab]);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-  const priceRangePct = globalSettings?.priceRangePct || 5;
+  const priceRangePct = globalSettings?.priceRangePct ?? 0;
 
   // Authenticate user and restrict access to Salesmen only
   useEffect(() => {
@@ -1753,7 +1753,7 @@ function OrderCard({
   onSecondaryAction,
   isCompleted = false,
   actionLoading = null,
-  priceRangePct = 5,
+  priceRangePct = 0,
   onImageClick,
   showNotes = false,
   onAddNote,
@@ -1831,7 +1831,7 @@ function OrderCard({
                     minTotal += item.minPrice * qty;
                     maxTotal += item.maxPrice * qty;
                   } else {
-                    const itemPct = item.priceRangePct !== undefined ? item.priceRangePct : priceRangePct;
+                    const itemPct = (item.priceRangePct !== undefined && item.priceRangePct !== null) ? item.priceRangePct : priceRangePct;
                     const factor = itemPct / 100;
                     minTotal += item.price * (1 - factor) * qty;
                     maxTotal += item.price * (1 + factor) * qty;

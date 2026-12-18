@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { prisma } from '../../../lib/prisma';
 import { requireStaff } from '../../../lib/apiAuth';
 import { buildTempShareExpiryIso } from '../../../lib/tempShare';
+import { normalizeBarcode, getBarcodeLookupVariants } from '../../../lib/busyParser';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,7 +56,14 @@ function buildProductData(details: any) {
   const jsonFields = ['images', 'variants', 'createdBy', 'lastModifiedBy', 'approvedBy', 'approvalHistory'];
 
   for (const key of scalarFields) {
-    if (details[key] !== undefined) data[key] = details[key];
+    if (details[key] !== undefined) {
+      if (key === 'code') {
+        const cleaned = normalizeBarcode(details[key]);
+        data[key] = cleaned || null;
+      } else {
+        data[key] = details[key];
+      }
+    }
   }
   for (const key of jsonFields) {
     if (details[key] !== undefined) data[key] = details[key];
@@ -71,14 +79,13 @@ export async function GET(request: NextRequest) {
 
     if (id) {
       const trimmed = id.trim();
-      const upper = trimmed.toUpperCase();
+      const codeVariants = getBarcodeLookupVariants(trimmed);
       // Single DB roundtrip instead of 3 sequential queries
       const product = await prisma.product.findFirst({
         where: {
           OR: [
             { id: trimmed },
-            { code: trimmed },
-            ...(upper !== trimmed ? [{ code: upper }] : []),
+            ...codeVariants.map((c) => ({ code: c })),
           ],
         },
       });
@@ -157,7 +164,7 @@ export async function POST(request: NextRequest) {
           category: product.category || 'General',
           createdAt: new Date().toISOString(),
           inStock: product.inStock ?? true,
-          code: product.code ?? null,
+          code: normalizeBarcode(product.code) || null,
           design: product.design ?? null,
           location: product.location ?? null,
           brand: product.brand ?? null,
