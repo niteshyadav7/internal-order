@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Loader2, Upload, Trash2, Plus, Images, Eye, X } from 'lucide-react';
+import { Loader2, Upload, Trash2, Plus, Images, Eye, X, Crop } from 'lucide-react';
 import { Product, ProductImage, ProductVariant, updateGlobalSettings, getPriceRange } from '../../lib/db';
 import { compressImage } from '../../lib/image';
 import { uploadImageToStorage } from '../../lib/storage';
+import { uploadProductImageDirect } from '../../lib/directUpload';
+import ImageCropModal from './ImageCropModal';
 
 interface ProductEditModalProps {
   isOpen: boolean;
@@ -86,11 +88,33 @@ export default function ProductEditModal({
   const [isAddingCustom, setIsAddingCustom] = useState(false);
   const [customInput, setCustomInput] = useState('');
   const [activeFullImage, setActiveFullImage] = useState<string | null>(null);
+  const [croppingImageIndex, setCroppingImageIndex] = useState<number | null>(null);
+  const [uploadingCropped, setUploadingCropped] = useState(false);
+
+  const handleApplyEditCrop = async (croppedBlob: Blob) => {
+    if (croppingImageIndex === null) return;
+    const targetIdx = croppingImageIndex;
+    setCroppingImageIndex(null);
+    setUploadingCropped(true);
+    try {
+      const res = await uploadProductImageDirect(
+        croppedBlob,
+        `${code || nameEn || 'product'}_crop_${targetIdx + 1}.webp`
+      );
+      const updated = images.map((im, i) => (i === targetIdx ? { ...im, url: res.url } : im));
+      onImagesChange(updated);
+    } catch (err) {
+      console.error('Failed to upload cropped product image:', err);
+    } finally {
+      setUploadingCropped(false);
+    }
+  };
 
   // Handle ESC key to close image lightbox or modal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (croppingImageIndex !== null) return;
         e.preventDefault();
         e.stopPropagation();
         if (activeFullImage) {
@@ -104,7 +128,7 @@ export default function ProductEditModal({
       window.addEventListener('keydown', handleKeyDown);
     }
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, activeFullImage, onClose]);
+  }, [isOpen, activeFullImage, croppingImageIndex, onClose]);
 
   // Reconcile variants when images count changes, preserving all existing variant data
   React.useEffect(() => {
@@ -560,6 +584,19 @@ export default function ProductEditModal({
                           <Eye className="w-3.5 h-3.5" />
                         </button>
 
+                        {/* Action: Crop / Rotate / Enhance */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCroppingImageIndex(idx);
+                          }}
+                          className="absolute bottom-0.5 right-0.5 p-1 bg-indigo-600/90 hover:bg-indigo-500 text-white rounded transition-opacity cursor-pointer border border-white/10 shadow"
+                          title="Crop, Rotate & Enhance Image"
+                        >
+                          <Crop className="w-3 h-3" />
+                        </button>
+
                         {/* Cover photo indicator/swap action */}
                         {idx === 0 ? (
                           <span className="absolute bottom-0.5 left-0.5 bg-emerald-500 text-white text-[7px] font-black uppercase px-1 py-0.5 rounded shadow-sm border border-emerald-400">
@@ -748,7 +785,7 @@ export default function ProductEditModal({
             </button>
             <button
               type="submit"
-              disabled={saving || isCompressing}
+              disabled={saving || isCompressing || uploadingCropped}
               className="w-full bg-[#5d51e8] hover:bg-[#4b3fd3] text-white font-extrabold text-xs py-3 px-4 rounded-full shadow-md shadow-[#5d51e8]/10 transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-70"
             >
               {saving ? (
@@ -786,6 +823,14 @@ export default function ProductEditModal({
           </div>
         </div>
       )}
+      {/* PHOTO CROP, ROTATE, ENHANCE & WATERMARK MODAL */}
+      <ImageCropModal
+        isOpen={croppingImageIndex !== null && Boolean(images[croppingImageIndex])}
+        source={croppingImageIndex !== null ? images[croppingImageIndex]?.url ?? null : null}
+        productCode={code || design || ''}
+        onClose={() => setCroppingImageIndex(null)}
+        onApply={handleApplyEditCrop}
+      />
     </div>
   );
 }

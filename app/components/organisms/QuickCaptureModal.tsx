@@ -23,12 +23,22 @@ import {
   Sparkles,
   ChevronDown,
   ChevronUp,
+  Crop,
+  Grid3x3,
+  Timer,
 } from 'lucide-react';
 import { auth } from '../../lib/firebase';
 import { Product } from '../../lib/db';
 import { uploadProductImageDirect } from '../../lib/directUpload';
 import { buildProductShareMessage } from '../../lib/shareProduct';
+import {
+  clampZoom,
+  computeZoomCropRect,
+  getHardwareZoomRange,
+  applyHardwareZoom,
+} from '../../lib/cameraUtils';
 import ShareProductModal from './ShareProductModal';
+import ImageCropModal from './ImageCropModal';
 
 interface QuickCaptureModalProps {
   isOpen: boolean;
@@ -157,8 +167,19 @@ function QuickCaptureStudio({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [maxZoom, setMaxZoom] = useState(3);
+  const [hardwareZoomSupported, setHardwareZoomSupported] = useState(false);
+  const [showGrid, setShowGrid] = useState(false);
+  const [timerEnabled, setTimerEnabled] = useState(false);
+  const [timerCountdown, setTimerCountdown] = useState<number | null>(null);
+  const [autoCropEnabled, setAutoCropEnabled] = useState(false);
+  const [focusRing, setFocusRing] = useState<{ x: number; y: number } | null>(null);
+  const [croppingPhotoId, setCroppingPhotoId] = useState<string | null>(null);
   const [shutterFlash, setShutterFlash] = useState(false);
   const [cameraRetryTick, setCameraRetryTick] = useState(0);
+  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const countdownTimerRef = useRef<number | null>(null);
 
   // Barcode scan mode
   const [scanMode, setScanMode] = useState(false);
@@ -194,6 +215,10 @@ function QuickCaptureStudio({
   const [copiedAll, setCopiedAll] = useState(false);
 
   const stopCamera = useCallback(() => {
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
     if (scanTimerRef.current !== null) {
       window.clearInterval(scanTimerRef.current);
       scanTimerRef.current = null;
@@ -273,6 +298,10 @@ function QuickCaptureStudio({
           };
           if (caps?.torch) setTorchSupported(true);
         }
+        const zoomRange = getHardwareZoomRange(videoTrack);
+        setHardwareZoomSupported(zoomRange.supported);
+        setMaxZoom(zoomRange.supported ? Math.min(4, Math.max(3, Math.floor(zoomRange.max))) : 3);
+        setZoom(1);
 
         const videoEl = videoRef.current;
         if (videoEl) {
@@ -569,8 +598,8 @@ function QuickCaptureStudio({
     []
   );
 
-  // Capture crisp HD photo directly from live camera (ImageCapture.takePhoto -> canvas fallback)
-  const handleCapturePhoto = async () => {
+  // Capture crisp HD photo directly from live camera (hardware zoom -> ImageCapture, digital zoom -> center-cropped canvas)
+  const executeImmediateCapture = async () => {
     const videoEl = videoRef.current;
     if (!videoEl || cameraStarting || cameraError) return;
 
@@ -581,13 +610,15 @@ function QuickCaptureStudio({
     try {
       let capturedBlob: Blob | null = null;
       const track = streamRef.current?.getVideoTracks()[0];
+      const useDigitalZoomCrop = !hardwareZoomSupported && zoom > 1;
       const ImageCaptureCtor = (
         window as unknown as {
           ImageCapture?: new (t: MediaStreamTrack) => { takePhoto: () => Promise<Blob> };
         }
       ).ImageCapture;
 
-      if (track && ImageCaptureCtor) {
+      // Use native takePhoto() when hardware zoom is active or at 1x (full autofocus + HDR!)
+      if (!useDigitalZoomCrop && track && ImageCaptureCtor) {
         try {
           const ic = new ImageCaptureCtor(track);
           capturedBlob = await ic.takePhoto();
@@ -597,12 +628,17 @@ function QuickCaptureStudio({
       }
 
       if (!capturedBlob) {
+        const vw = videoEl.videoWidth || 1280;
+        const vh = videoEl.videoHeight || 720;
+        const { sx, sy, sw, sh } = useDigitalZoomCrop
+          ? computeZoomCropRect(vw, vh, zoom)
+          : { sx: 0, sy: 0, sw: vw, sh: vh };
         const canvas = document.createElement('canvas');
-        canvas.width = videoEl.videoWidth || 1280;
-        canvas.height = videoEl.videoHeight || 720;
+        canvas.width = sw;
+        canvas.height = sh;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
-        ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+        ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
         capturedBlob = await new Promise<Blob | null>((resolve) =>
           canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
         );
@@ -627,9 +663,117 @@ function QuickCaptureStudio({
 
       const filename = `${draft.barcode || draft.nameEn || 'saree'}_${draft.photos.length + 1}.webp`;
       enqueueBackgroundUpload(photoId, capturedBlob, filename, targetDraftId);
+
+      if (autoCropEnabled) {
+        setCroppingPhotoId(photoId);
+      }
     } catch (err) {
       console.error('Camera capture error:', err);
     }
+  };
+
+  // Shutter click handler: immediate or 2-second self-timer countdown
+  const handleCapturePhoto = () => {
+    if (cameraStarting || cameraError || saving) return;
+    if (timerCountdown !== null) return;
+
+    if (!timerEnabled) {
+      executeImmediateCapture();
+      return;
+    }
+
+    let remaining = 2;
+    setTimerCountdown(remaining);
+    playBeep();
+    countdownTimerRef.current = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        if (countdownTimerRef.current !== null) {
+          window.clearInterval(countdownTimerRef.current);
+          countdownTimerRef.current = null;
+        }
+        setTimerCountdown(null);
+        executeImmediateCapture();
+      } else {
+        setTimerCountdown(remaining);
+        playBeep();
+      }
+    }, 1000);
+  };
+
+  const handleChangeZoom = async (target: number) => {
+    const next = clampZoom(target, 1, maxZoom);
+    setZoom(next);
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (hardwareZoomSupported && track) {
+      await applyHardwareZoom(track, next);
+    }
+  };
+
+  const handleViewfinderTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStartRef.current = { dist: Math.hypot(dx, dy), zoom };
+    }
+  };
+
+  const handleViewfinderTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length === 2 && pinchStartRef.current && pinchStartRef.current.dist > 0) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const ratio = Math.hypot(dx, dy) / pinchStartRef.current.dist;
+      handleChangeZoom(pinchStartRef.current.zoom * ratio);
+    }
+  };
+
+  const handleViewfinderTouchEnd = () => {
+    pinchStartRef.current = null;
+  };
+
+  const handleTapToFocus = async (e: React.MouseEvent<HTMLDivElement>) => {
+    if (cameraStarting || cameraError) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setFocusRing({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+    setTimeout(() => setFocusRing(null), 650);
+
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (track && typeof track.applyConstraints === 'function') {
+      try {
+        await track.applyConstraints({
+          advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+        });
+      } catch {
+        // ignore if unsupported
+      }
+    }
+  };
+
+  // Apply edited crop/rotate/enhance/watermark blob and re-upload in background
+  const handleApplyPhotoCrop = (croppedBlob: Blob, newPreviewUrl: string) => {
+    if (!croppingPhotoId) return;
+    const targetPhotoId = croppingPhotoId;
+    const targetDraftId = draft.localId;
+
+    setDraft((prev) => ({
+      ...prev,
+      photos: prev.photos.map((p) =>
+        p.id === targetPhotoId
+          ? {
+              ...p,
+              blob: croppedBlob,
+              previewUrl: newPreviewUrl,
+              remoteUrl: undefined,
+              status: 'uploading',
+              errorMsg: undefined,
+            }
+          : p
+      ),
+    }));
+
+    setCroppingPhotoId(null);
+    const filename = `${draft.barcode || draft.nameEn || 'saree'}_cropped.webp`;
+    enqueueBackgroundUpload(targetPhotoId, croppedBlob, filename, targetDraftId);
   };
 
   // Gallery multi-photo direct upload fallback
@@ -909,6 +1053,8 @@ function QuickCaptureStudio({
 
   const uploadingCount = draft.photos.filter((p) => p.status === 'uploading').length;
   const totalItemsReady = queuedItems.length + (draft.photos.length > 0 ? 1 : 0);
+  const photoBeingCropped = draft.photos.find((p) => p.id === croppingPhotoId) || null;
+  const zoomPresets = [1, 2, 3].filter((z) => z <= Math.max(3, maxZoom));
 
   return (
     <div className="fixed inset-0 z-[92] bg-black flex flex-col text-white select-none">
@@ -932,12 +1078,53 @@ function QuickCaptureStudio({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 flex-shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 flex-shrink-0">
+          {savedProducts.length === 0 && !cameraError && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowGrid((prev) => !prev)}
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
+                  showGrid
+                    ? 'bg-[#5d51e8] text-white border-[#8176ff]'
+                    : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+                }`}
+                title="Toggle 3×3 Grid"
+              >
+                <Grid3x3 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setTimerEnabled((prev) => !prev)}
+                className={`h-8 sm:h-9 px-2 rounded-full flex items-center justify-center gap-0.5 border text-[10px] font-black transition-all cursor-pointer ${
+                  timerEnabled
+                    ? 'bg-amber-400 text-slate-950 border-amber-300'
+                    : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+                }`}
+                title="2-Second Self-Timer (Steady Shot)"
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span>2s</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAutoCropEnabled((prev) => !prev)}
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
+                  autoCropEnabled
+                    ? 'bg-emerald-500 text-white border-emerald-400'
+                    : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+                }`}
+                title={autoCropEnabled ? 'Auto-Crop After Click: ON' : 'Auto-Crop After Click: OFF'}
+              >
+                <Crop className="w-4 h-4" />
+              </button>
+            </>
+          )}
           {savedProducts.length === 0 && torchSupported && !cameraError && (
             <button
               type="button"
               onClick={handleToggleTorch}
-              className={`w-9 h-9 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
+              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
                 torchOn
                   ? 'bg-amber-400 text-slate-950 border-amber-300'
                   : 'bg-white/10 text-white border-white/15'
@@ -953,7 +1140,7 @@ function QuickCaptureStudio({
               onClick={() =>
                 setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))
               }
-              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/15 flex items-center justify-center cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/15 flex items-center justify-center cursor-pointer"
               title="Flip Camera"
             >
               <SwitchCamera className="w-4 h-4" />
@@ -966,7 +1153,7 @@ function QuickCaptureStudio({
               stopCamera();
               onClose();
             }}
-            className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/15 flex items-center justify-center cursor-pointer disabled:opacity-50"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/15 flex items-center justify-center cursor-pointer disabled:opacity-50"
             title="Close Quick Shoot"
           >
             <X className="w-4 h-4" />
@@ -1066,14 +1253,59 @@ function QuickCaptureStudio({
       ) : (
         <>
           {/* ── LIVE CAMERA VIEWFINDER ── */}
-          <div className="relative flex-1 bg-black overflow-hidden flex items-center justify-center min-h-[260px]">
+          <div
+            onTouchStart={handleViewfinderTouchStart}
+            onTouchMove={handleViewfinderTouchMove}
+            onTouchEnd={handleViewfinderTouchEnd}
+            onClick={handleTapToFocus}
+            style={{ touchAction: 'none' }}
+            className="relative flex-1 bg-black overflow-hidden flex items-center justify-center min-h-[260px]"
+          >
             <video
               ref={videoRef}
               muted
               playsInline
               autoPlay
+              style={
+                !hardwareZoomSupported && zoom > 1
+                  ? {
+                      transform: `scale(${zoom})`,
+                      transformOrigin: 'center center',
+                      transition: 'transform 120ms ease-out',
+                    }
+                  : undefined
+              }
               className={`w-full h-full object-cover ${cameraError ? 'hidden' : 'block'}`}
             />
+
+            {/* 3×3 Rule-of-Thirds Grid Overlay */}
+            {showGrid && !cameraError && !cameraStarting && (
+              <div className="absolute inset-0 pointer-events-none z-10">
+                <div className="absolute top-0 bottom-0 left-1/3 w-px bg-white/25" />
+                <div className="absolute top-0 bottom-0 left-2/3 w-px bg-white/25" />
+                <div className="absolute left-0 right-0 top-1/3 h-px bg-white/25" />
+                <div className="absolute left-0 right-0 top-2/3 h-px bg-white/25" />
+              </div>
+            )}
+
+            {/* Tap-to-Focus Visual Ring */}
+            {focusRing && (
+              <div
+                style={{ left: focusRing.x - 28, top: focusRing.y - 28 }}
+                className="absolute w-14 h-14 rounded-full border-2 border-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.75)] pointer-events-none z-20 animate-ping"
+              />
+            )}
+
+            {/* 2-Second Self-Timer Countdown Overlay */}
+            {timerCountdown !== null && (
+              <div className="absolute inset-0 bg-black/35 flex items-center justify-center pointer-events-none z-30">
+                <div className="w-24 h-24 rounded-full bg-black/75 border-4 border-amber-400 flex items-center justify-center shadow-2xl">
+                  <span className="text-5xl font-black text-amber-300 tabular-nums">
+                    {timerCountdown}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Shutter Flash Feedback */}
             {shutterFlash && (
@@ -1105,7 +1337,10 @@ function QuickCaptureStudio({
             )}
 
             {/* Top Floating Barcode Bar over Viewfinder */}
-            <div className="absolute top-3 left-3 right-3 z-20 space-y-2">
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute top-3 left-3 right-3 z-20 space-y-2"
+            >
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1184,6 +1419,37 @@ function QuickCaptureStudio({
                 </div>
               </div>
             )}
+
+            {/* Floating 1x / 2x / 3x Zoom Controls */}
+            {!cameraError && !cameraStarting && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 bg-black/65 backdrop-blur-xl border border-white/15 rounded-full p-1 shadow-xl"
+              >
+                {zoomPresets.map((preset) => {
+                  const isActive = Math.abs(zoom - preset) < 0.15;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => handleChangeZoom(preset)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-black transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-amber-400 text-slate-950 shadow'
+                          : 'text-white/80 hover:text-white'
+                      }`}
+                    >
+                      {preset}x
+                    </button>
+                  );
+                })}
+                {!zoomPresets.some((p) => Math.abs(zoom - p) < 0.15) && (
+                  <span className="px-2.5 py-1 rounded-full bg-amber-400/20 text-amber-300 text-[10px] font-black tabular-nums">
+                    {zoom.toFixed(1)}x
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* ── BOTTOM CAPTURE CONTROLS & OPTIONAL RACK/DETAILS STRIP ── */}
@@ -1217,6 +1483,17 @@ function QuickCaptureStudio({
                         Cover
                       </span>
                     ) : null}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCroppingPhotoId(photo.id);
+                      }}
+                      className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-md bg-indigo-600/90 hover:bg-indigo-500 text-white flex items-center justify-center cursor-pointer shadow"
+                      title="Crop, Rotate & Enhance photo"
+                    >
+                      <Crop className="w-3 h-3" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleRemovePhoto(photo.id)}
@@ -1431,6 +1708,15 @@ function QuickCaptureStudio({
         isOpen={Boolean(shareProduct)}
         onClose={() => setShareProduct(null)}
         priceRangePct={priceRangePct}
+      />
+
+      {/* Photo Crop, Rotate, Enhance & Watermark Modal */}
+      <ImageCropModal
+        isOpen={Boolean(photoBeingCropped)}
+        source={photoBeingCropped?.blob ?? null}
+        productCode={draft.barcode || draft.design || ''}
+        onClose={() => setCroppingPhotoId(null)}
+        onApply={handleApplyPhotoCrop}
       />
     </div>
   );

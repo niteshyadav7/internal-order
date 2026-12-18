@@ -48,6 +48,7 @@ import { auth } from '../lib/firebase';
 import { signOut } from 'firebase/auth';
 import { compressImage } from '../lib/image';
 import { uploadImageToStorage } from '../lib/storage';
+import { uploadProductImageDirect } from '../lib/directUpload';
 import { useAuth } from '../context/AuthContext';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState, AppDispatch } from '../store/store';
@@ -70,7 +71,7 @@ import {
 } from '../store/productsSlice';
 
 // Icons for metrics cards
-import { Users, CheckCircle, Clock, XCircle, PlusCircle, Loader2, Bell, ShoppingBag, X, Check, Upload, Trash2, Plus, Images, SlidersHorizontal, PackageX, WifiOff, AlertTriangle, History, Camera } from 'lucide-react';
+import { Users, CheckCircle, Clock, XCircle, PlusCircle, Loader2, Bell, ShoppingBag, X, Check, Upload, Trash2, Plus, Images, SlidersHorizontal, PackageX, WifiOff, AlertTriangle, History, Camera, Crop } from 'lucide-react';
 // New Atomic / Molecular / Organism components
 import Loader from '../components/atoms/Loader';
 import StatsCard from '../components/molecules/StatsCard';
@@ -93,6 +94,7 @@ import RoleManagement from '../components/organisms/RoleManagement';
 import ProductApprovalModal from '../components/organisms/ProductApprovalModal';
 import ProductBarcodesTab from '../components/organisms/ProductBarcodesTab';
 import QuickCaptureModal from '../components/organisms/QuickCaptureModal';
+import ImageCropModal from '../components/organisms/ImageCropModal';
 import BarcodeMasterImportModal from '../components/organisms/BarcodeMasterImportModal';
 
 // Atoms for Form Components
@@ -245,6 +247,29 @@ export default function AdminDashboard() {
   const [newProdBrand, setNewProdBrand] = useState('');
   const [newProdImages, setNewProdImages] = useState<ProductImage[]>([]);
   const [newProdVariants, setNewProdVariants] = useState<ProductVariant[]>([]);
+  const [croppingNewProdImageIdx, setCroppingNewProdImageIdx] = useState<number | null>(null);
+
+  const handleApplyNewProdImageCrop = async (croppedBlob: Blob) => {
+    if (croppingNewProdImageIdx === null) return;
+    const targetIdx = croppingNewProdImageIdx;
+    setCroppingNewProdImageIdx(null);
+    setIsNewProdCompressing(true);
+    try {
+      const res = await uploadProductImageDirect(
+        croppedBlob,
+        `${newProdCode || newProdNameEn || 'product'}_crop_${targetIdx + 1}.webp`
+      );
+      setNewProdImages((prev) =>
+        prev.map((im, i) => (i === targetIdx ? { ...im, url: res.url } : im))
+      );
+      setAdminToast({ message: 'Cropped image saved!', type: 'success' });
+    } catch (err) {
+      console.error('Failed to upload cropped image:', err);
+      setAdminToast({ message: 'Failed to upload cropped image.', type: 'error' });
+    } finally {
+      setIsNewProdCompressing(false);
+    }
+  };
 
   // Automatically sync variants with uploaded images
   useEffect(() => {
@@ -3294,6 +3319,16 @@ export default function AdminDashboard() {
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
 
+                                      {/* Action: Crop / Rotate / Enhance */}
+                                      <button
+                                        type="button"
+                                        onClick={() => setCroppingNewProdImageIdx(idx)}
+                                        className="absolute bottom-1 right-1 p-1 bg-indigo-600/90 hover:bg-indigo-500 text-white rounded-lg transition-opacity cursor-pointer border border-white/10 shadow"
+                                        title="Crop, Rotate & Enhance Image"
+                                      >
+                                        <Crop className="w-3.5 h-3.5" />
+                                      </button>
+
                                       {/* Cover photo indicator/swap action */}
                                       {idx === 0 ? (
                                         <span className="absolute bottom-1 left-1 bg-emerald-500 text-white text-[8px] font-black uppercase px-1.5 py-0.5 rounded shadow-sm border border-emerald-400">
@@ -4015,6 +4050,21 @@ export default function AdminDashboard() {
             type: 'success',
           });
         }}
+      />
+
+      {/* Photo Crop, Rotate, Enhance & Watermark Modal (Add Product) */}
+      <ImageCropModal
+        isOpen={
+          croppingNewProdImageIdx !== null && Boolean(newProdImages[croppingNewProdImageIdx])
+        }
+        source={
+          croppingNewProdImageIdx !== null
+            ? newProdImages[croppingNewProdImageIdx]?.url ?? null
+            : null
+        }
+        productCode={newProdCode || newProdDesign || ''}
+        onClose={() => setCroppingNewProdImageIdx(null)}
+        onApply={handleApplyNewProdImageCrop}
       />
 
       {adminToast && (

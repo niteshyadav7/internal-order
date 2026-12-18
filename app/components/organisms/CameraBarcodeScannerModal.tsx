@@ -12,6 +12,11 @@ import {
   RefreshCw,
   ScanLine,
 } from 'lucide-react';
+import {
+  clampZoom,
+  getHardwareZoomRange,
+  applyHardwareZoom,
+} from '../../lib/cameraUtils';
 
 interface CameraBarcodeScannerModalProps {
   isOpen: boolean;
@@ -68,8 +73,12 @@ function CameraBarcodeScannerContent({
   const [error, setError] = useState<string | null>(null);
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [maxZoom, setMaxZoom] = useState(3);
+  const [hardwareZoomSupported, setHardwareZoomSupported] = useState(false);
   const [engineLabel, setEngineLabel] = useState<string>('Initializing...');
   const [retryTick, setRetryTick] = useState(0);
+  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
 
   const stopCamera = useCallback(() => {
     if (timerRef.current !== null) {
@@ -181,7 +190,7 @@ function CameraBarcodeScannerContent({
 
         streamRef.current = stream;
 
-        // Check flashlight / torch capability on the active video track
+        // Check flashlight / torch & hardware zoom capability on active video track
         const videoTrack = stream.getVideoTracks()[0];
         if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
           const caps = videoTrack.getCapabilities() as MediaTrackCapabilities & {
@@ -191,6 +200,10 @@ function CameraBarcodeScannerContent({
             setTorchSupported(true);
           }
         }
+        const zoomRange = getHardwareZoomRange(videoTrack);
+        setHardwareZoomSupported(zoomRange.supported);
+        setMaxZoom(zoomRange.supported ? Math.min(4, Math.max(3, Math.floor(zoomRange.max))) : 3);
+        setZoom(1);
 
         const videoEl = videoRef.current;
         if (!videoEl) return;
@@ -332,6 +345,36 @@ function CameraBarcodeScannerContent({
     }
   };
 
+  const handleChangeZoom = async (target: number) => {
+    const next = clampZoom(target, 1, maxZoom);
+    setZoom(next);
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (hardwareZoomSupported && track) {
+      await applyHardwareZoom(track, next);
+    }
+  };
+
+  const handleTouchStartZoom = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStartRef.current = { dist: Math.hypot(dx, dy), zoom };
+    }
+  };
+
+  const handleTouchMoveZoom = (e: React.TouchEvent) => {
+    if (e.touches.length === 2 && pinchStartRef.current && pinchStartRef.current.dist > 0) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const ratio = Math.hypot(dx, dy) / pinchStartRef.current.dist;
+      handleChangeZoom(pinchStartRef.current.zoom * ratio);
+    }
+  };
+
+  const handleTouchEndZoom = () => {
+    pinchStartRef.current = null;
+  };
+
   return (
     <div
       onClick={(e) => {
@@ -376,13 +419,23 @@ function CameraBarcodeScannerContent({
         </div>
 
         {/* Camera Viewport */}
-        <div className="relative w-full aspect-[4/3] bg-black overflow-hidden flex items-center justify-center">
+        <div
+          className="relative w-full aspect-[4/3] bg-black overflow-hidden flex items-center justify-center touch-none"
+          onTouchStart={handleTouchStartZoom}
+          onTouchMove={handleTouchMoveZoom}
+          onTouchEnd={handleTouchEndZoom}
+        >
           <video
             ref={videoRef}
             muted
             playsInline
             autoPlay
-            className={`w-full h-full object-cover ${error ? 'hidden' : 'block'}`}
+            style={
+              !hardwareZoomSupported && zoom > 1
+                ? { transform: `scale(${zoom})`, transformOrigin: 'center center' }
+                : undefined
+            }
+            className={`w-full h-full object-cover transition-transform duration-150 ${error ? 'hidden' : 'block'}`}
           />
 
           {/* Loading Spinner */}
@@ -428,6 +481,29 @@ function CameraBarcodeScannerContent({
                 <ScanLine className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Align saree barcode inside frame</span>
               </span>
+            </div>
+          )}
+
+          {/* 1x / 2x / 3x Zoom Pills */}
+          {!starting && !error && (
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 bg-black/65 backdrop-blur-md border border-white/15 rounded-full p-1">
+              {[1, 2, 3].filter((z) => z <= maxZoom).map((preset) => {
+                const isActive = Math.abs(zoom - preset) < 0.25;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => handleChangeZoom(preset)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-black transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-amber-400 text-slate-950 shadow-sm'
+                        : 'text-white/80 hover:text-white'
+                    }`}
+                  >
+                    {preset}x
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
