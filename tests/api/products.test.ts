@@ -45,7 +45,7 @@ describe('Products API & Maker-Checker Workflow', () => {
 
     const res = await getPublicProducts();
     expect(res.status).toBe(200);
-    expect(res.headers.get('Cache-Control')).toContain('s-maxage=60');
+    expect(res.headers.get('Cache-Control')).toContain('s-maxage=120');
     const json = await res.json();
     expect(json.success).toBe(true);
     expect(json.products).toHaveLength(1);

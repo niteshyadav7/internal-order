@@ -10,7 +10,7 @@ import {
   OrderItem,
   abandonVariant,
   addSalesmanNote,
-  subscribeToUserProfiles,
+  getAllUserProfiles,
   UserProfile
 } from '../lib/db';
 import { playOrderChime, initAudioContext, enableAudio } from '../lib/audio';
@@ -28,7 +28,7 @@ import {
   updateOrderItemPrepThunk
 } from '../store/ordersSlice';
 import {
-  fetchProductsThunk,
+  fetchPublicProductsThunk,
   flagProductOutOfStockThunk
 } from '../store/productsSlice';
 import {
@@ -112,14 +112,17 @@ export default function SalesmanPortal() {
 
   const [userProfiles, setUserProfiles] = useState<UserProfile[]>([]);
 
-  // Real-time listener for user profiles to resolve Firm Names
+  // One-time fetch of user profiles on mount to resolve Firm Names (avoids polling 1000 users every minute)
   useEffect(() => {
     if (!user || (userProfile && userProfile.role !== 'salesman')) return;
-    const unsub = subscribeToUserProfiles((profiles) => {
-      setUserProfiles(profiles);
-    });
+    let active = true;
+    getAllUserProfiles()
+      .then((profiles) => {
+        if (active) setUserProfiles(profiles);
+      })
+      .catch(() => {});
     return () => {
-      if (typeof unsub === 'function') unsub();
+      active = false;
     };
   }, [user, userProfile]);
 
@@ -202,7 +205,7 @@ export default function SalesmanPortal() {
   // Eagerly fetch product catalog so live design-wise locations are available across all order views
   useEffect(() => {
     if (user && userProfile?.role === 'salesman') {
-      dispatch(fetchProductsThunk());
+      dispatch(fetchPublicProductsThunk());
     }
   }, [user, userProfile, dispatch]);
 
@@ -993,7 +996,7 @@ export default function SalesmanPortal() {
         categories={globalSettings?.categories || []}
         priceRangePct={priceRangePct}
         onProductsSaved={() => {
-          dispatch(fetchProductsThunk());
+          dispatch(fetchPublicProductsThunk());
           showToast('📸 Quick Shoot saved to Approval Queue & Share Link ready!', 'success');
         }}
       />

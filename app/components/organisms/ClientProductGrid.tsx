@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import ProductPreview from '../molecules/ProductPreview';
 import ProductDetailSheet from './ProductDetailSheet';
 import ShareProductModal from './ShareProductModal';
-import { transformImageUrl } from '../../lib/image';
+import { transformImageUrl, getSizedImageUrl } from '../../lib/image';
 import InteractiveImageZoomModal from '../ui/InteractiveImageZoomModal';
 import Loader from '../atoms/Loader';
 
@@ -126,7 +126,10 @@ function ReelProductCard({
   };
 
   const currentImageUrl = imagesList[activeImgIdx]
-    ? transformImageUrl(imagesList[activeImgIdx].url)
+    ? getSizedImageUrl(imagesList[activeImgIdx].url, 'reel')
+    : '';
+  const zoomImageUrl = imagesList[activeImgIdx]
+    ? getSizedImageUrl(imagesList[activeImgIdx].url, 'zoom')
     : '';
   const isWeb = currentImageUrl.startsWith('http') || currentImageUrl.startsWith('https') || currentImageUrl.startsWith('data:image/');
 
@@ -301,7 +304,7 @@ function ReelProductCard({
               {visibleVariants.map((v) => {
                 const isActiveVar = activeVariant?.id === v.id;
                 const varImg = imagesList[v.imageIndex];
-                const varImgUrl = varImg ? transformImageUrl(varImg.url) : '';
+                const varImgUrl = varImg ? getSizedImageUrl(varImg.url, 'thumb') : '';
                 const isVarImgWeb = varImgUrl && (varImgUrl.startsWith('http') || varImgUrl.startsWith('https') || varImgUrl.startsWith('data:image/'));
 
                 return (
@@ -429,7 +432,7 @@ function ReelProductCard({
       {/* Interactive HD Zoom Canvas Modal */}
       {showZoomModal && isWeb && (
         <InteractiveImageZoomModal
-          imageUrl={currentImageUrl}
+          imageUrl={zoomImageUrl}
           title={product.nameEn}
           subtitle={`Code: ${product.code || product.id} • ${product.category}${activeVariant ? ` • ${activeVariant.name}` : ''}`}
           onClose={() => setShowZoomModal(false)}

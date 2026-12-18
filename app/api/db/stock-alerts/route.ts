@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '../../../lib/prisma';
 import { requireStaff } from '../../../lib/apiAuth';
+import { jsonWithEtag } from '../../../lib/httpCache';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +14,7 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
-    return NextResponse.json({ success: true, alerts });
+    return jsonWithEtag(request, { success: true, alerts });
   } catch (error: any) {
     console.error('GET /api/db/stock-alerts error:', error);
     return NextResponse.json({ success: false, error: error.message || 'Internal Server Error' }, { status: 500 });

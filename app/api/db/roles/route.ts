@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '../../../lib/prisma';
 import { requireAuth, requireStaff } from '../../../lib/apiAuth';
+import { jsonWithEtag } from '../../../lib/httpCache';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,7 +11,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const roles = await prisma.role.findMany();
-    return NextResponse.json({ success: true, roles });
+    return jsonWithEtag(request, { success: true, roles });
   } catch (error: any) {
     console.error('GET /api/db/roles error:', error);
     return NextResponse.json({ success: false, error: error.message || 'Internal Server Error' }, { status: 500 });

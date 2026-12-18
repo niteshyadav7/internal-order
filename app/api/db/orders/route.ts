@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '../../../lib/prisma';
 import { getRequestAuth, requireAuth, requireStaff } from '../../../lib/apiAuth';
+import { jsonWithEtag } from '../../../lib/httpCache';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,13 +34,19 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
 
-    // Staff/Admin see all orders; clients only see their own orders
+    const { searchParams } = new URL(request.url);
+    const requestedLimit = parseInt(searchParams.get('limit') || '150', 10);
+    const takeLimit = Number.isFinite(requestedLimit)
+      ? Math.max(10, Math.min(500, requestedLimit))
+      : 150;
+
+    // Staff/Admin see recent orders; clients only see their own orders
     const orders = await prisma.order.findMany({
       where: auth.isStaff ? undefined : { userUid: auth.uid || '__none__' },
       orderBy: { createdAt: 'desc' },
-      take: 500,
+      take: takeLimit,
     });
-    return NextResponse.json({
+    return jsonWithEtag(request, {
       success: true,
       orders: orders.map(serializeOrder),
     });

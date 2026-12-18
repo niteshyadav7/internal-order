@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '../../../lib/prisma';
 import { getRequestAuth, requireAuth, requireStaff } from '../../../lib/apiAuth';
+import { jsonWithEtag } from '../../../lib/httpCache';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: 'desc' },
       take: 1000,
     });
-    return NextResponse.json({
+    return jsonWithEtag(request, {
       success: true,
       users: users.map(serializeUser),
     });

@@ -119,7 +119,7 @@ function ShareProductModalContent({
 
   const handleDownloadCover = async () => {
     if (!product.id) return;
-    const blob = await fetchProductCoverBlob(product.id, product.tempShareToken);
+    const blob = await fetchProductCoverBlob(product.id, product.tempShareToken, coverUrl);
     if (!blob) {
       showNotice('Cover photo could not be downloaded.');
       return;
@@ -142,7 +142,7 @@ function ShareProductModalContent({
     if (!product.id) return;
     setCopyingImage(true);
     try {
-      const ok = await copyProductCoverImageToClipboard(product.id, product.tempShareToken);
+      const ok = await copyProductCoverImageToClipboard(product.id, product.tempShareToken, coverUrl);
       if (ok) {
         setCopiedImage(true);
         showNotice('Cover photo copied! Paste (Ctrl+V) in WhatsApp, then paste caption.');

@@ -1,6 +1,7 @@
 import { createSlice, PayloadAction, createAsyncThunk } from '@reduxjs/toolkit';
 import { 
   getProducts,
+  getPublicProducts,
   getProductsPaginated, 
   getGlobalSettings, 
   updateProduct, 
@@ -27,6 +28,25 @@ const initialState: ProductsState = {
   hasMore: false,
   lastVisible: null,
 };
+
+export const fetchPublicProductsThunk = createAsyncThunk(
+  'products/fetchPublicProducts',
+  async (_, { rejectWithValue }) => {
+    try {
+      const allProducts = await getPublicProducts();
+      if (typeof window !== 'undefined' && allProducts.length > 0) {
+        safeLocalStorage.setItem('cached_catalog_products', JSON.stringify(allProducts.slice(0, 60)));
+      }
+      return {
+        products: allProducts,
+        lastVisible: null,
+        hasMore: false
+      };
+    } catch (err: any) {
+      return rejectWithValue(err.message || "Failed to fetch public catalog");
+    }
+  }
+);
 
 export const fetchProductsThunk = createAsyncThunk(
   'products/fetchProducts',
@@ -117,7 +137,20 @@ export const productsSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      // Fetch Products
+      // Fetch Public Products (Edge CDN cached for Storefront & Salesman)
+      .addCase(fetchPublicProductsThunk.pending, (state) => {
+        if (state.products.length === 0) state.loading = true;
+      })
+      .addCase(fetchPublicProductsThunk.fulfilled, (state, action) => {
+        state.products = action.payload.products;
+        state.lastVisible = action.payload.lastVisible;
+        state.hasMore = action.payload.hasMore;
+        state.loading = false;
+      })
+      .addCase(fetchPublicProductsThunk.rejected, (state) => {
+        state.loading = false;
+      })
+      // Fetch Products (Admin full DB view)
       .addCase(fetchProductsThunk.pending, (state) => {
         state.loading = true;
       })

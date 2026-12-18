@@ -77,8 +77,9 @@ function createPollingSubscription<T>(
   };
 }
 
-// Deduplicate simultaneous identical GET requests to cut Vercel function invocations
+// Deduplicate simultaneous identical GET requests & cache weak ETags for 0-byte 304 polls
 const inflightGets = new Map<string, Promise<any>>();
+const etagResponseCache = new Map<string, { etag: string; data: any }>();
 
 async function apiJson<T = any>(url: string, options?: RequestInit): Promise<T> {
   const isGet = !options?.method || options.method.toUpperCase() === 'GET';
@@ -97,6 +98,11 @@ async function apiJson<T = any>(url: string, options?: RequestInit): Promise<T> 
       }
     }
 
+    const cachedEntry = isGet ? etagResponseCache.get(url) : undefined;
+    if (cachedEntry?.etag) {
+      authHeaders['If-None-Match'] = cachedEntry.etag;
+    }
+
     const res = await fetch(url, {
       ...options,
       credentials: 'same-origin',
@@ -106,10 +112,23 @@ async function apiJson<T = any>(url: string, options?: RequestInit): Promise<T> 
         ...(options?.headers || {}),
       },
     });
+
+    if (res.status === 304 && cachedEntry) {
+      return cachedEntry.data as T;
+    }
+
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(json?.error || `Request failed (${res.status})`);
     }
+
+    if (isGet) {
+      const responseEtag = res.headers.get('etag');
+      if (responseEtag) {
+        etagResponseCache.set(url, { etag: responseEtag, data: json });
+      }
+    }
+
     return json as T;
   })();
 
@@ -227,11 +246,11 @@ export async function getAllUserProfiles(): Promise<UserProfile[]> {
 }
 
 export function subscribeToUserProfiles(callback: (users: UserProfile[]) => void): () => void {
-  return createPollingSubscription('users', getAllUserProfiles, callback, 60000);
+  return createPollingSubscription('users', getAllUserProfiles, callback, 120000);
 }
 
 export function subscribeToOrders(callback: (orders: Order[]) => void): () => void {
-  return createPollingSubscription('orders', getOrders, callback, 30000);
+  return createPollingSubscription('orders', getOrders, callback, 45000);
 }
 
 // ─── PRODUCTS ───────────────────────────────────────────────────────
@@ -375,6 +394,25 @@ export interface Order {
   assignedSalesmanUid?: string;
   assignedSalesmanName?: string;
   collaborators?: OrderCollaborator[];
+}
+
+/**
+ * Fast CDN-cached public storefront catalog (/api/products/public, Edge s-maxage=120).
+ * Use this for customer storefront & salesman catalog browsing (~30ms Edge response, 0 Fast Origin Transfer on hits).
+ */
+export async function getPublicProducts(): Promise<Product[]> {
+  try {
+    const res = await fetch('/api/products/public', { credentials: 'same-origin' });
+    if (res.ok) {
+      const json = await res.json();
+      if (json.success && Array.isArray(json.products)) {
+        return json.products as Product[];
+      }
+    }
+  } catch (err) {
+    console.warn('getPublicProducts failed, falling back to /api/db/products:', err);
+  }
+  return getProducts();
 }
 
 export async function getProducts(): Promise<Product[]> {
@@ -922,7 +960,7 @@ export function subscribeToStockAlerts(callback: (alerts: StockAlert[]) => void)
       return res.alerts || [];
     },
     callback,
-    45000
+    90000
   );
 }
 
@@ -1022,7 +1060,7 @@ export function subscribeToActivityLogs(callback: (logs: ActivityLog[]) => void)
       return combined;
     },
     callback,
-    60000
+    90000
   );
 }
 

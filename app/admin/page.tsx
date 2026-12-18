@@ -530,23 +530,30 @@ export default function AdminDashboard() {
   const prevOrdersRef = useRef<Order[]>([]);
 
   useEffect(() => {
-    if (!isAdmin || !isFirebaseLoaded || !auth?.currentUser) return;
+    if (!isAdmin || !isFirebaseLoaded) return;
     const unsubscribeOrders = dispatch(subscribeToOrdersAction());
     const unsubscribeStockAlerts = subscribeToStockAlerts((alerts) => {
       setStockAlertsList(alerts);
-    });
-    setLoadingLogs(true);
-    const unsubscribeLogs = subscribeToActivityLogs((logs) => {
-      setActivityLogsList(logs);
-      setLoadingLogs(false);
     });
 
     return () => {
       if (typeof unsubscribeOrders === 'function') unsubscribeOrders();
       unsubscribeStockAlerts();
-      unsubscribeLogs();
     };
   }, [isAdmin, isFirebaseLoaded, dispatch]);
+
+  // Only poll activity logs when the Logs tab is actively open (eliminates background log transfer)
+  useEffect(() => {
+    if (!isAdmin || !isFirebaseLoaded || activeTab !== 'logs') return;
+    setLoadingLogs(true);
+    const unsubscribeLogs = subscribeToActivityLogs((logs) => {
+      setActivityLogsList(logs);
+      setLoadingLogs(false);
+    });
+    return () => {
+      unsubscribeLogs();
+    };
+  }, [isAdmin, isFirebaseLoaded, activeTab]);
 
   const getPerformerDetails = () => {
     const currentUser = auth?.currentUser;

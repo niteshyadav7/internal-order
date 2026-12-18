@@ -1,5 +1,5 @@
 import { formatPriceRange, SITE_URL } from './constants';
-import { transformImageUrl } from './image';
+import { transformImageUrl, getSizedImageUrl } from './image';
 
 export interface ShareableProduct {
   id?: string;
@@ -132,13 +132,33 @@ export function buildProductShareMessage(
 }
 
 /**
- * Fetches the product's cover photo from our same-origin proxy endpoint
- * (zero CORS issues, WhatsApp-friendly JPEG format).
+ * Fetches the product's cover photo as a Blob:
+ *  - Fast path (0 Vercel Origin Transfer): If the cover is on Cloudinary, fetches the
+ *    WhatsApp-safe JPEG directly from Cloudinary CDN (supports CORS).
+ *  - Fallback: Uses our same-origin /api/product/[id]/cover proxy for Google Drive,
+ *    Firebase Storage, or inline base64 images.
  */
 export async function fetchProductCoverBlob(
   productId: string,
-  tempShareToken?: string
+  tempShareToken?: string,
+  directCoverUrl?: string
 ): Promise<Blob | null> {
+  if (
+    directCoverUrl &&
+    directCoverUrl.startsWith('https://res.cloudinary.com/')
+  ) {
+    try {
+      const jpegUrl = getSizedImageUrl(directCoverUrl, 'og');
+      const directRes = await fetch(jpegUrl, { mode: 'cors', cache: 'force-cache' });
+      if (directRes.ok) {
+        const blob = await directRes.blob();
+        if (blob.type.startsWith('image/')) return blob;
+      }
+    } catch {
+      // Fall through to same-origin proxy
+    }
+  }
+
   if (!productId) return null;
   try {
     const tokenQuery = tempShareToken
@@ -164,10 +184,11 @@ export async function fetchProductCoverBlob(
  * Converts a Blob into a File object suitable for Web Share API Level 2 (navigator.share({ files })).
  */
 export async function fetchProductCoverFile(
-  product: Pick<ShareableProduct, 'id' | 'nameEn' | 'code' | 'tempShareToken'>
+  product: Pick<ShareableProduct, 'id' | 'nameEn' | 'code' | 'tempShareToken' | 'images' | 'imageUrl'>
 ): Promise<File | null> {
   if (!product.id) return null;
-  const blob = await fetchProductCoverBlob(product.id, product.tempShareToken);
+  const coverUrl = getProductCoverImageUrl(product as ShareableProduct);
+  const blob = await fetchProductCoverBlob(product.id, product.tempShareToken, coverUrl);
   if (!blob) return null;
 
   const safeSlug = (product.nameEn || product.code || 'balaji-product')
@@ -191,7 +212,8 @@ export async function fetchProductCoverFile(
  */
 export async function copyProductCoverImageToClipboard(
   productId: string,
-  tempShareToken?: string
+  tempShareToken?: string,
+  directCoverUrl?: string
 ): Promise<boolean> {
   if (
     typeof window === 'undefined' ||
@@ -202,7 +224,7 @@ export async function copyProductCoverImageToClipboard(
     return false;
   }
 
-  const blob = await fetchProductCoverBlob(productId, tempShareToken);
+  const blob = await fetchProductCoverBlob(productId, tempShareToken, directCoverUrl);
   if (!blob) return false;
 
   try {

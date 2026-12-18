@@ -51,7 +51,7 @@ import ConfirmModal from '../ui/ConfirmModal';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState, AppDispatch } from '../../store/store';
 import { 
-  fetchProductsThunk, 
+  fetchPublicProductsThunk, 
   fetchMoreProductsThunk, 
   loadGlobalSettingsThunk,
   setLocalCachedProducts,
@@ -669,7 +669,7 @@ export default function ProductCatalog({ isGuest = false }: { isGuest?: boolean 
       } catch (e) {}
     }
     if (!isSingleProductGuestMode) {
-      dispatch(fetchProductsThunk());
+      dispatch(fetchPublicProductsThunk());
     }
     dispatch(loadGlobalSettingsThunk());
   }, [dispatch, isSingleProductGuestMode]);

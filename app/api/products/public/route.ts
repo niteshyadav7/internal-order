@@ -48,8 +48,8 @@ export async function GET() {
       },
       {
         headers: {
-          // Served from Vercel Edge CDN for 60s, stale-while-revalidate for 5m
-          'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+          // Served from Vercel Edge CDN for 2m (~30ms in Mumbai), stale-while-revalidate for 10m
+          'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600',
         },
       }
     );
