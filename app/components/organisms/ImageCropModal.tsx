@@ -15,8 +15,11 @@ import {
 import {
   NormalizedCropBox,
   CropAspectPreset,
+  EnhanceFilterPreset,
   clampCropBox,
   applyAspectRatioToCropBox,
+  computeAdaptiveEnhancePreset,
+  measureImageLuminance,
   renderCroppedRotatedBlob,
 } from '../../lib/cameraUtils';
 
@@ -27,7 +30,7 @@ interface ImageCropModalProps {
   defaultWatermarkEnabled?: boolean;
   defaultAutoEnhance?: boolean;
   onClose: () => void;
-  onApply: (croppedBlob: Blob, previewUrl: string) => void;
+  onApply: (croppedBlob: Blob, previewUrl: string, meta?: { autoEnhanced: boolean }) => void;
 }
 
 type DragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se' | null;
@@ -67,9 +70,15 @@ function ImageCropContent({
     height: 0.92,
   });
 
-  // Enhance & Watermark controls (Auto-Enhance ON by default unless already applied at capture)
-  const [brightness, setBrightness] = useState(defaultAutoEnhance ? 1.12 : 1.0);
-  const [contrast, setContrast] = useState(defaultAutoEnhance ? 1.08 : 1.0);
+  // Smart Adaptive Enhance & Watermark controls (Auto-Enhance ON by default, anti-glare)
+  const [adaptivePreset, setAdaptivePreset] = useState<EnhanceFilterPreset>({
+    brightness: 1.02,
+    contrast: 1.05,
+    saturate: 1.1,
+  });
+  const [brightness, setBrightness] = useState(defaultAutoEnhance ? 1.02 : 1.0);
+  const [contrast, setContrast] = useState(defaultAutoEnhance ? 1.05 : 1.0);
+  const [saturate, setSaturate] = useState(defaultAutoEnhance ? 1.1 : 1.0);
   const [autoEnhanced, setAutoEnhanced] = useState(defaultAutoEnhance);
   const [watermarkEnabled, setWatermarkEnabled] = useState(defaultWatermarkEnabled);
   const [watermarkText, setWatermarkText] = useState(
@@ -103,6 +112,13 @@ function ImageCropContent({
     img.onload = () => {
       if (cancelled) return;
       loadedImageRef.current = img;
+      const measuredPreset = computeAdaptiveEnhancePreset(measureImageLuminance(img));
+      setAdaptivePreset(measuredPreset);
+      if (defaultAutoEnhance) {
+        setBrightness(measuredPreset.brightness);
+        setContrast(measuredPreset.contrast);
+        setSaturate(measuredPreset.saturate);
+      }
       setImgDims({ w: img.naturalWidth || img.width, h: img.naturalHeight || img.height });
       setLoadError(null);
     };
@@ -117,7 +133,7 @@ function ImageCropContent({
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [source]);
+  }, [source, defaultAutoEnhance]);
 
   // Draw rotated + brightness/contrast preview onto the display canvas whenever image/rotation/filters change
   useEffect(() => {
@@ -142,8 +158,8 @@ function ImageCropContent({
 
     ctx.clearRect(0, 0, cw, ch);
     ctx.save();
-    if (brightness !== 1 || contrast !== 1) {
-      ctx.filter = `brightness(${brightness.toFixed(2)}) contrast(${contrast.toFixed(2)})`;
+    if (brightness !== 1 || contrast !== 1 || saturate !== 1) {
+      ctx.filter = `brightness(${brightness.toFixed(2)}) contrast(${contrast.toFixed(2)}) saturate(${saturate.toFixed(2)})`;
     }
     ctx.translate(cw / 2, ch / 2);
     ctx.rotate((normRot * Math.PI) / 180);
@@ -155,7 +171,7 @@ function ImageCropContent({
       imgDims.h * scale
     );
     ctx.restore();
-  }, [imgDims, rotationDeg, brightness, contrast]);
+  }, [imgDims, rotationDeg, brightness, contrast, saturate]);
 
   // Close on Escape
   useEffect(() => {
@@ -202,6 +218,7 @@ function ImageCropContent({
     setCrop({ x: 0.04, y: 0.04, width: 0.92, height: 0.92 });
     setBrightness(1.0);
     setContrast(1.0);
+    setSaturate(1.0);
     setAutoEnhanced(false);
   };
 
@@ -210,10 +227,12 @@ function ImageCropContent({
       setAutoEnhanced(false);
       setBrightness(1.0);
       setContrast(1.0);
+      setSaturate(1.0);
     } else {
       setAutoEnhanced(true);
-      setBrightness(1.12);
-      setContrast(1.08);
+      setBrightness(adaptivePreset.brightness);
+      setContrast(adaptivePreset.contrast);
+      setSaturate(adaptivePreset.saturate);
     }
   };
 
@@ -311,12 +330,13 @@ function ImageCropContent({
         rotationDeg,
         brightness,
         contrast,
+        saturate,
         watermarkText: watermarkEnabled ? watermarkText : '',
         maxDimension: 1600,
         quality: 0.88,
       });
       const previewUrl = URL.createObjectURL(croppedBlob);
-      onApply(croppedBlob, previewUrl);
+      onApply(croppedBlob, previewUrl, { autoEnhanced });
     } catch (err) {
       console.error('Crop apply failed:', err);
       setLoadError(err instanceof Error ? err.message : 'Failed to apply crop.');

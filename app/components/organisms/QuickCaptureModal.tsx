@@ -68,6 +68,8 @@ interface CapturedPhoto {
   status: 'uploading' | 'done' | 'error';
   errorMsg?: string;
   blob: Blob;
+  /** Raw un-enhanced camera/gallery photo so Edit/Crop can toggle Auto-Enhance non-destructively */
+  originalBlob?: Blob;
   designNo: string;
   location: string;
   autoEnhanced?: boolean;
@@ -625,7 +627,8 @@ function QuickCaptureStudio({
     setTimeout(() => setShutterFlash(false), 140);
 
     try {
-      let capturedBlob: Blob | null = null;
+      // 1. Capture raw un-enhanced originalBlob first (so Edit/Crop stays 100% non-destructive!)
+      let rawBlob: Blob | null = null;
       const track = streamRef.current?.getVideoTracks()[0];
       const useDigitalZoomCrop = !hardwareZoomSupported && zoom > 1;
       const ImageCaptureCtor = (
@@ -638,27 +641,13 @@ function QuickCaptureStudio({
       if (!useDigitalZoomCrop && track && ImageCaptureCtor) {
         try {
           const ic = new ImageCaptureCtor(track);
-          capturedBlob = await ic.takePhoto();
-          if (capturedBlob && autoEnhanceEnabled) {
-            try {
-              capturedBlob = await renderCroppedRotatedBlob(capturedBlob, {
-                crop: { x: 0, y: 0, width: 1, height: 1 },
-                rotationDeg: 0,
-                brightness: 1.12,
-                contrast: 1.08,
-                maxDimension: 1600,
-                quality: 0.9,
-              });
-            } catch {
-              // Keep original HDR photo if enhance pass fails
-            }
-          }
+          rawBlob = await ic.takePhoto();
         } catch {
-          capturedBlob = null;
+          rawBlob = null;
         }
       }
 
-      if (!capturedBlob) {
+      if (!rawBlob) {
         const vw = videoEl.videoWidth || 1280;
         const vh = videoEl.videoHeight || 720;
         const { sx, sy, sw, sh } = useDigitalZoomCrop
@@ -669,17 +658,29 @@ function QuickCaptureStudio({
         canvas.height = sh;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
-        if (autoEnhanceEnabled) {
-          ctx.filter = 'brightness(1.12) contrast(1.08)';
-        }
         ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
-        ctx.filter = 'none';
-        capturedBlob = await new Promise<Blob | null>((resolve) =>
+        rawBlob = await new Promise<Blob | null>((resolve) =>
           canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
         );
       }
 
-      if (!capturedBlob) return;
+      if (!rawBlob) return;
+
+      // 2. Apply Smart Adaptive Auto-Enhance (anti-glare: never blows out bright white tables!)
+      let capturedBlob: Blob = rawBlob;
+      if (autoEnhanceEnabled) {
+        try {
+          capturedBlob = await renderCroppedRotatedBlob(rawBlob, {
+            crop: { x: 0, y: 0, width: 1, height: 1 },
+            rotationDeg: 0,
+            autoEnhance: true,
+            maxDimension: 1600,
+            quality: 0.9,
+          });
+        } catch {
+          capturedBlob = rawBlob;
+        }
+      }
 
       const photoId = `qc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const previewUrl = URL.createObjectURL(capturedBlob);
@@ -691,6 +692,7 @@ function QuickCaptureStudio({
         previewUrl,
         status: 'uploading',
         blob: capturedBlob,
+        originalBlob: rawBlob,
         designNo: '',
         location: activeLoc,
         autoEnhanced: autoEnhanceEnabled,
@@ -792,7 +794,11 @@ function QuickCaptureStudio({
   };
 
   // Apply edited crop/rotate/enhance/watermark blob and re-upload in background
-  const handleApplyPhotoCrop = (croppedBlob: Blob, newPreviewUrl: string) => {
+  const handleApplyPhotoCrop = (
+    croppedBlob: Blob,
+    newPreviewUrl: string,
+    meta?: { autoEnhanced: boolean }
+  ) => {
     if (!croppingPhotoId) return;
     const targetPhotoId = croppingPhotoId;
     const targetDraftId = draft.localId;
@@ -805,6 +811,7 @@ function QuickCaptureStudio({
               ...p,
               blob: croppedBlob,
               previewUrl: newPreviewUrl,
+              autoEnhanced: meta ? meta.autoEnhanced : p.autoEnhanced,
               remoteUrl: undefined,
               status: 'uploading',
               errorMsg: undefined,
@@ -834,8 +841,10 @@ function QuickCaptureStudio({
         previewUrl: URL.createObjectURL(file),
         status: 'uploading',
         blob: file,
+        originalBlob: file,
         designNo: '',
         location: activeLoc,
+        autoEnhanced: false,
       };
     });
 
@@ -2261,12 +2270,12 @@ function QuickCaptureStudio({
         priceRangePct={priceRangePct}
       />
 
-      {/* Photo Crop, Rotate, Enhance & Watermark Modal */}
+      {/* Photo Crop, Rotate, Enhance & Watermark Modal (Non-destructive using originalBlob!) */}
       <ImageCropModal
         isOpen={Boolean(photoBeingCropped)}
-        source={photoBeingCropped?.blob ?? null}
+        source={photoBeingCropped?.originalBlob ?? photoBeingCropped?.blob ?? null}
         productCode={draft.barcode || draft.design || ''}
-        defaultAutoEnhance={!photoBeingCropped?.autoEnhanced}
+        defaultAutoEnhance={photoBeingCropped?.autoEnhanced ?? true}
         onClose={() => setCroppingPhotoId(null)}
         onApply={handleApplyPhotoCrop}
       />

@@ -6,6 +6,7 @@ import {
   applyHardwareZoom,
   clampCropBox,
   applyAspectRatioToCropBox,
+  computeAdaptiveEnhancePreset,
 } from '../../app/lib/cameraUtils';
 
 describe('cameraUtils', () => {
@@ -178,6 +179,31 @@ describe('cameraUtils', () => {
       expect(box.x).toBeCloseTo(0.04, 5);
       expect(box.y).toBeCloseTo(0.3275, 5);
       expect((box.width * 800) / (box.height * 1600)).toBeCloseTo(4 / 3, 5);
+    });
+  });
+
+  describe('computeAdaptiveEnhancePreset', () => {
+    it('gently lifts dim godown photos (< 105 luminance)', () => {
+      expect(computeAdaptiveEnhancePreset(70)).toEqual({
+        brightness: 1.08,
+        contrast: 1.06,
+        saturate: 1.08,
+      });
+    });
+
+    it('keeps balanced photos natural with crisp saree color vibrancy (105..165)', () => {
+      expect(computeAdaptiveEnhancePreset(135)).toEqual({
+        brightness: 1.02,
+        contrast: 1.05,
+        saturate: 1.1,
+      });
+    });
+
+    it('reduces glare on already-bright white-table photos (> 165) instead of blowing out whites', () => {
+      const bright = computeAdaptiveEnhancePreset(205);
+      expect(bright.brightness).toBeLessThan(1.0);
+      expect(bright.contrast).toBeGreaterThan(1.0);
+      expect(bright.saturate).toBeGreaterThan(1.0);
     });
   });
 });

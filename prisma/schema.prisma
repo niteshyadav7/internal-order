@@ -103,7 +103,7 @@ model ProfileField {
 model Setting {
   id            String   @id
   categories    String[] @default([])
-  priceRangePct Float    @default(5)
+  priceRangePct Float    @default(0)
 
   @@map("settings")
 }

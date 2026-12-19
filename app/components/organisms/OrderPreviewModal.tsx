@@ -105,7 +105,7 @@ export default function OrderPreviewModal({
               const name = lang === 'hi' && product.nameHi ? product.nameHi : product.nameEn;
               const priceDisplay = getPriceRange(
                 product.price,
-                product.priceRangePct !== undefined ? product.priceRangePct : priceRangePct,
+                (product.priceRangePct !== undefined && product.priceRangePct !== null) ? product.priceRangePct : priceRangePct,
                 (product as any).minPrice,
                 (product as any).maxPrice
               );

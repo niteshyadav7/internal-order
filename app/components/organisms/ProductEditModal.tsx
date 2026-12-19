@@ -464,11 +464,11 @@ export default function ProductEditModal({
                 const u = unit || 'Unit';
 
                 const pct = parseFloat(priceRangePct);
-                const finalPct = !isNaN(pct) && pct >= 0 && pct <= 100 ? pct : 5;
+                const finalPct = !isNaN(pct) && pct >= 0 && pct <= 100 ? pct : 0;
                 const displayRange = getPriceRange(basePrice, finalPct, !isNaN(minVal) ? minVal : undefined, !isNaN(maxVal) ? maxVal : undefined);
                 const reason = (!isNaN(minVal) && !isNaN(maxVal) && minVal > 0 && maxVal > 0)
                   ? 'Custom Min/Max overrides'
-                  : !isNaN(pct) ? `Custom ±${finalPct}% variance` : `Global default ±${finalPct}%`;
+                  : !isNaN(pct) && pct > 0 ? `Custom ±${finalPct}% variance` : 'Exact Fixed Price (0%)';
 
                 return (
                   <div className="mt-2 p-2 bg-emerald-50/50 dark:bg-emerald-955/10 border border-emerald-200/60 dark:border-emerald-900/35 rounded-xl flex items-center justify-between shadow-sm animate-in fade-in duration-300">

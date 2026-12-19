@@ -15,14 +15,70 @@ export interface NormalizedCropBox {
 
 export type CropAspectPreset = 'free' | '1:1' | '3:4' | '4:5' | '4:3';
 
+export interface EnhanceFilterPreset {
+  brightness: number;
+  contrast: number;
+  saturate: number;
+}
+
 export interface CropRenderOptions {
   crop: NormalizedCropBox;
   rotationDeg: number; // 0 | 90 | 180 | 270
-  brightness?: number; // 1.0 = normal, e.g. 1.15 = +15%
-  contrast?: number; // 1.0 = normal, e.g. 1.08 = +8%
+  brightness?: number; // 1.0 = normal
+  contrast?: number; // 1.0 = normal
+  saturate?: number; // 1.0 = normal
+  /** When true, measures image luminance and applies smart anti-glare adaptive enhance */
+  autoEnhance?: boolean;
   watermarkText?: string;
   maxDimension?: number;
   quality?: number;
+}
+
+/**
+ * Computes a natural, saree-friendly Auto-Enhance filter based on actual image luminance (0..255).
+ * Prevents white-table / showroom-LED blowout while gently lifting dim godown photos and
+ * making fabric colors & zari contrast pop cleanly.
+ */
+export function computeAdaptiveEnhancePreset(avgLuminance: number): EnhanceFilterPreset {
+  const lum = Number.isFinite(avgLuminance) ? Math.max(0, Math.min(255, avgLuminance)) : 130;
+  if (lum < 105) {
+    // Dim / shadowed godown shot -> gentle lift + crispness
+    return { brightness: 1.08, contrast: 1.06, saturate: 1.08 };
+  }
+  if (lum > 165) {
+    // Already bright / white table -> prevent whiteness blowout, deepen contrast & color richness
+    return { brightness: 0.98, contrast: 1.06, saturate: 1.12 };
+  }
+  // Balanced lighting -> subtle clarity & vibrant textile colors
+  return { brightness: 1.02, contrast: 1.05, saturate: 1.1 };
+}
+
+/**
+ * Measures average perceived luminance (0..255) on a tiny 48x48 offscreen canvas (< 2ms).
+ * Falls back to 130 (balanced) if canvas/CORS restricts pixel reads.
+ */
+export function measureImageLuminance(
+  source: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement
+): number {
+  try {
+    const sampleSize = 48;
+    const canvas = document.createElement('canvas');
+    canvas.width = sampleSize;
+    canvas.height = sampleSize;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return 130;
+    ctx.drawImage(source, 0, 0, sampleSize, sampleSize);
+    const data = ctx.getImageData(0, 0, sampleSize, sampleSize).data;
+    let totalLum = 0;
+    const pixelCount = data.length / 4;
+    for (let i = 0; i < data.length; i += 4) {
+      // Standard Rec. 601 perceived luminance
+      totalLum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    }
+    return pixelCount > 0 ? totalLum / pixelCount : 130;
+  } catch {
+    return 130;
+  }
 }
 
 /**
@@ -165,6 +221,8 @@ export async function renderCroppedRotatedBlob(
     rotationDeg,
     brightness = 1,
     contrast = 1,
+    saturate = 1,
+    autoEnhance = false,
     watermarkText = '',
     maxDimension = 1600,
     quality = 0.88,
@@ -232,8 +290,15 @@ export async function renderCroppedRotatedBlob(
 
     outCtx.imageSmoothingEnabled = true;
     outCtx.imageSmoothingQuality = 'high';
-    if (brightness !== 1 || contrast !== 1) {
-      outCtx.filter = `brightness(${brightness.toFixed(2)}) contrast(${contrast.toFixed(2)})`;
+    const effectiveFilter = autoEnhance
+      ? computeAdaptiveEnhancePreset(measureImageLuminance(rotCanvas))
+      : { brightness, contrast, saturate };
+    if (
+      effectiveFilter.brightness !== 1 ||
+      effectiveFilter.contrast !== 1 ||
+      effectiveFilter.saturate !== 1
+    ) {
+      outCtx.filter = `brightness(${effectiveFilter.brightness.toFixed(2)}) contrast(${effectiveFilter.contrast.toFixed(2)}) saturate(${effectiveFilter.saturate.toFixed(2)})`;
     }
     outCtx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
     outCtx.filter = 'none';
