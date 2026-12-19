@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '../../../lib/prisma';
 import { requireStaff } from '../../../lib/apiAuth';
 import { normalizeBarcode, getBarcodeLookupVariants } from '../../../lib/busyParser';
+import { jsonWithEtag } from '../../../lib/httpCache';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,6 +22,7 @@ export async function GET(request: NextRequest) {
     const rawCode = searchParams.get('code');
     const search = searchParams.get('search')?.trim() || '';
     const statsOnly = searchParams.get('stats') === 'true';
+    const compact = searchParams.get('compact') === 'true';
 
     // 1. Instant Barcode Lookup (used by Quick Shoot camera scanner)
     if (rawCode !== null) {
@@ -80,7 +82,29 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // 2. Stats / Admin Browser
+    // 2. Compact Local Dictionary Cache (used by Stock Count for 0ms local lookup)
+    if (compact) {
+      const compactItems = await prisma.barcodeMaster.findMany({
+        select: {
+          barcode: true,
+          nameEn: true,
+          category: true,
+          brand: true,
+          price: true,
+          unit: true,
+          location: true,
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: 10000,
+      });
+      return jsonWithEtag(
+        request,
+        { success: true, count: compactItems.length, items: compactItems },
+        { cacheControl: 'private, max-age=120' }
+      );
+    }
+
+    // 3. Stats / Admin Browser
     const totalCount = await prisma.barcodeMaster.count();
     if (statsOnly) {
       const latest = await prisma.barcodeMaster.findFirst({

@@ -180,3 +180,44 @@ model BarcodeMaster {
   @@index([category])
   @@map("barcode_masters")
 }
+
+model StockEliminationRequest {
+  id                String  @id @default(cuid())
+  status            String  @default("pending")
+  items             Json
+  remark            String  @default("")
+  submittedByUid    String
+  submittedByName   String
+  submittedByEmail  String  @default("")
+  submittedByRole   String  @default("salesman")
+  adminComment      String?
+  reviewedByUid     String?
+  reviewedByName    String?
+  reviewedAt        String?
+  eliminatedSummary Json?
+  createdAt         String
+  updatedAt         String
+
+  @@index([status, createdAt])
+  @@index([submittedByUid, createdAt])
+  @@map("stock_elimination_requests")
+}
+
+model StockCountSession {
+  id             String @id @default(cuid())
+  title          String
+  items          Json
+  totalSkus      Int    @default(0)
+  totalPcs       Int    @default(0)
+  remark         String @default("")
+  countedByUid   String
+  countedByName  String
+  countedByEmail String @default("")
+  status         String @default("completed")
+  createdAt      String
+  updatedAt      String
+
+  @@index([createdAt])
+  @@index([countedByUid, createdAt])
+  @@map("stock_count_sessions")
+}

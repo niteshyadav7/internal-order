@@ -19,7 +19,9 @@ import {
   Lock, 
   Loader2,
   Camera,
-  FileSpreadsheet
+  FileSpreadsheet,
+  PackageX,
+  ClipboardCheck
 } from 'lucide-react';
 import { RolePermission, AdminTabKey, saveRole, deleteRole } from '../../lib/db';
 import Button from '../atoms/Button';
@@ -37,6 +39,8 @@ export const ALL_ADMIN_TABS: { key: AdminTabKey; label: string; description: str
   { key: 'orders', label: 'Order Requests', description: 'Manage wholesale orders, status updates & packing', icon: ShoppingBag },
   { key: 'products', label: 'Manage Catalog', description: 'Create, update, pricing & inventory catalog management', icon: Database },
   { key: 'quick-shoot', label: 'Quick Shoot Camera', description: 'In-app mobile camera capture, barcode auto-fill & instant Vyapari links', icon: Camera },
+  { key: 'eliminate-stock', label: 'Eliminate Stock', description: 'Fast local barcode scan to mark sold-out designs with Admin approval & remarks', icon: PackageX },
+  { key: 'stock-count', label: 'Stock Count', description: 'Fast local physical pcs counting & Busy-ready Excel/CSV export', icon: ClipboardCheck },
   { key: 'barcode-master', label: 'Busy Barcode Master', description: 'Pre-load Busy / Excel barcode master data (rates, categories, brands)', icon: FileSpreadsheet },
   { key: 'barcodes', label: 'Product Barcodes', description: 'Generate and print barcode stickers for inventory packaging', icon: Barcode },
   { key: 'logs', label: 'Activity Logs', description: 'View real-time system audit logs & administrative actions', icon: History },

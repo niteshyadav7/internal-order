@@ -39,6 +39,7 @@ import {
   computeZoomCropRect,
   getHardwareZoomRange,
   applyHardwareZoom,
+  renderCroppedRotatedBlob,
 } from '../../lib/cameraUtils';
 import {
   suggestNextDesignNo,
@@ -69,6 +70,7 @@ interface CapturedPhoto {
   blob: Blob;
   designNo: string;
   location: string;
+  autoEnhanced?: boolean;
 }
 
 interface DraftCaptureItem {
@@ -185,6 +187,7 @@ function QuickCaptureStudio({
   const [timerEnabled, setTimerEnabled] = useState(false);
   const [timerCountdown, setTimerCountdown] = useState<number | null>(null);
   const [autoCropEnabled, setAutoCropEnabled] = useState(false);
+  const [autoEnhanceEnabled, setAutoEnhanceEnabled] = useState(true);
   const [focusRing, setFocusRing] = useState<{ x: number; y: number } | null>(null);
   const [croppingPhotoId, setCroppingPhotoId] = useState<string | null>(null);
   const [shutterFlash, setShutterFlash] = useState(false);
@@ -636,6 +639,20 @@ function QuickCaptureStudio({
         try {
           const ic = new ImageCaptureCtor(track);
           capturedBlob = await ic.takePhoto();
+          if (capturedBlob && autoEnhanceEnabled) {
+            try {
+              capturedBlob = await renderCroppedRotatedBlob(capturedBlob, {
+                crop: { x: 0, y: 0, width: 1, height: 1 },
+                rotationDeg: 0,
+                brightness: 1.12,
+                contrast: 1.08,
+                maxDimension: 1600,
+                quality: 0.9,
+              });
+            } catch {
+              // Keep original HDR photo if enhance pass fails
+            }
+          }
         } catch {
           capturedBlob = null;
         }
@@ -652,7 +669,11 @@ function QuickCaptureStudio({
         canvas.height = sh;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
+        if (autoEnhanceEnabled) {
+          ctx.filter = 'brightness(1.12) contrast(1.08)';
+        }
         ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
+        ctx.filter = 'none';
         capturedBlob = await new Promise<Blob | null>((resolve) =>
           canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
         );
@@ -672,6 +693,7 @@ function QuickCaptureStudio({
         blob: capturedBlob,
         designNo: '',
         location: activeLoc,
+        autoEnhanced: autoEnhanceEnabled,
       };
 
       const targetDraftId = draft.localId;
@@ -1228,6 +1250,18 @@ function QuickCaptureStudio({
         <div className="flex items-center gap-1 sm:gap-1.5 flex-shrink-0">
           {savedProducts.length === 0 && !cameraError && (
             <>
+              <button
+                type="button"
+                onClick={() => setAutoEnhanceEnabled((prev) => !prev)}
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
+                  autoEnhanceEnabled
+                    ? 'bg-amber-400 text-slate-950 border-amber-300'
+                    : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+                }`}
+                title={autoEnhanceEnabled ? 'Auto-Enhance Photos: ON' : 'Auto-Enhance Photos: OFF'}
+              >
+                <Sparkles className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => setShowGrid((prev) => !prev)}
@@ -2232,6 +2266,7 @@ function QuickCaptureStudio({
         isOpen={Boolean(photoBeingCropped)}
         source={photoBeingCropped?.blob ?? null}
         productCode={draft.barcode || draft.design || ''}
+        defaultAutoEnhance={!photoBeingCropped?.autoEnhanced}
         onClose={() => setCroppingPhotoId(null)}
         onApply={handleApplyPhotoCrop}
       />

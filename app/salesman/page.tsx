@@ -65,11 +65,14 @@ import {
   ArrowRight,
   ArrowLeft,
   RefreshCw,
-  Camera
+  Camera,
+  ClipboardCheck
 } from 'lucide-react';
 import Button from '../components/atoms/Button';
 import ClientProductGrid from '../components/organisms/ClientProductGrid';
 import QuickCaptureModal from '../components/organisms/QuickCaptureModal';
+import EliminateStockTab from '../components/organisms/EliminateStockTab';
+import StockCountTab from '../components/organisms/StockCountTab';
 import { getTranslation, LangType } from '../lib/translations';
 import InteractiveImageZoomModal from '../components/ui/InteractiveImageZoomModal';
 import HoverZoomImage from '../components/ui/HoverZoomImage';
@@ -81,7 +84,7 @@ export default function SalesmanPortal() {
   const { orders, loadingOrders } = useSelector((state: RootState) => state.orders);
   const { products: productsList, loading: loadingProducts, globalSettings } = useSelector((state: RootState) => state.products);
 
-  const [activeTab, setActiveTab] = useState<'available' | 'active' | 'completed' | 'products'>('available');
+  const [activeTab, setActiveTab] = useState<'available' | 'active' | 'completed' | 'products' | 'eliminate' | 'stock-count'>('available');
   const [showQuickCapture, setShowQuickCapture] = useState(false);
   const [productsSearchQuery, setProductsSearchQuery] = useState('');
   const [lang, setLang] = useState<LangType>('en');
@@ -93,7 +96,9 @@ export default function SalesmanPortal() {
       available: 'Sales - Available Orders',
       active: 'Sales - My Active Orders',
       completed: 'Sales - Completed Orders',
-      products: 'Sales - Products Catalog'
+      products: 'Sales - Products Catalog',
+      eliminate: 'Sales - Eliminate Stock',
+      'stock-count': 'Sales - Stock Count'
     };
     document.title = tabTitles[activeTab] || 'Salesman Portal';
   }, [activeTab]);
@@ -747,7 +752,7 @@ export default function SalesmanPortal() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="bg-white dark:bg-zinc-900 p-1 rounded-[1.25rem] sm:p-1.5 sm:rounded-[1.5rem] border border-slate-150 dark:border-zinc-800 shadow-sm flex gap-1 animate-in fade-in duration-300">
+        <div className="bg-white dark:bg-zinc-900 p-1 rounded-[1.25rem] sm:p-1.5 sm:rounded-[1.5rem] border border-slate-150 dark:border-zinc-800 shadow-sm flex gap-1 overflow-x-auto scrollbar-none animate-in fade-in duration-300">
           <button
             onClick={() => setActiveTab('available')}
             className={`w-full py-2 sm:py-2.5 rounded-xl sm:rounded-2xl text-[10px] min-[375px]:text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1 sm:gap-2 cursor-pointer ${activeTab === 'available'
@@ -804,7 +809,7 @@ export default function SalesmanPortal() {
 
           <button
             onClick={() => setActiveTab('products')}
-            className={`w-full py-2 sm:py-2.5 rounded-xl sm:rounded-2xl text-[10px] min-[375px]:text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1 sm:gap-2 cursor-pointer ${activeTab === 'products'
+            className={`w-full py-2 sm:py-2.5 px-2.5 rounded-xl sm:rounded-2xl text-[10px] min-[375px]:text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1 sm:gap-2 cursor-pointer whitespace-nowrap ${activeTab === 'products'
                 ? 'bg-[#5d51e8] text-white shadow-md shadow-[#5d51e8]/10'
                 : 'text-slate-500 hover:text-slate-800 dark:text-zinc-450 dark:hover:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800/50'
               }`}
@@ -812,10 +817,61 @@ export default function SalesmanPortal() {
             <Package className="w-3.5 h-3.5 sm:w-4 sm:h-4 hidden sm:inline" />
             <span>Products</span>
           </button>
+
+          <button
+            onClick={() => setActiveTab('eliminate')}
+            className={`w-full py-2 sm:py-2.5 px-2.5 rounded-xl sm:rounded-2xl text-[10px] min-[375px]:text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1 sm:gap-2 cursor-pointer whitespace-nowrap ${activeTab === 'eliminate'
+                ? 'bg-rose-600 text-white shadow-md shadow-rose-600/15'
+                : 'text-slate-500 hover:text-slate-800 dark:text-zinc-450 dark:hover:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800/50'
+              }`}
+          >
+            <PackageX className="w-3.5 h-3.5 sm:w-4 sm:h-4 hidden sm:inline" />
+            <span>Eliminate</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('stock-count')}
+            className={`w-full py-2 sm:py-2.5 px-2.5 rounded-xl sm:rounded-2xl text-[10px] min-[375px]:text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1 sm:gap-2 cursor-pointer whitespace-nowrap ${activeTab === 'stock-count'
+                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/15'
+                : 'text-slate-500 hover:text-slate-800 dark:text-zinc-450 dark:hover:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800/50'
+              }`}
+          >
+            <ClipboardCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 hidden sm:inline" />
+            <span>Stock Count</span>
+          </button>
         </div>
 
         {/* Content list */}
-        {activeTab === 'products' ? (
+        {activeTab === 'eliminate' ? (
+          <EliminateStockTab
+            products={productsList}
+            performer={{
+              uid: user?.uid || 'salesman',
+              name: userProfile?.name || user?.displayName || 'Salesman',
+              email: user?.email || '',
+              role: 'salesman',
+            }}
+            isSuperAdmin={false}
+            onProductsUpdated={() => dispatch(fetchPublicProductsThunk())}
+            onToast={(message, type = 'success') =>
+              showToast(message, type === 'error' ? 'error' : 'success')
+            }
+          />
+        ) : activeTab === 'stock-count' ? (
+          <StockCountTab
+            products={productsList}
+            performer={{
+              uid: user?.uid || 'salesman',
+              name: userProfile?.name || user?.displayName || 'Salesman',
+              email: user?.email || '',
+              role: 'salesman',
+            }}
+            isSuperAdmin={false}
+            onToast={(message, type = 'success') =>
+              showToast(message, type === 'error' ? 'error' : 'success')
+            }
+          />
+        ) : activeTab === 'products' ? (
           <ClientProductGrid
             products={productsList}
             filteredProducts={productsList}

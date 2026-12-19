@@ -14,7 +14,9 @@ import {
   History,
   ShieldCheck,
   Camera,
-  FileSpreadsheet
+  FileSpreadsheet,
+  PackageX,
+  ClipboardCheck
 } from 'lucide-react';
 import { AdminTabKey } from '../../lib/db';
 
@@ -29,6 +31,7 @@ interface SidebarProps {
   onCloseMobile: () => void;
   onLogout: () => void;
   unreadCount?: number;
+  pendingEliminationCount?: number;
   allowedTabs?: AdminTab[];
 }
 
@@ -41,6 +44,7 @@ export default function Sidebar({
   onCloseMobile,
   onLogout,
   unreadCount = 0,
+  pendingEliminationCount = 0,
   allowedTabs
 }: SidebarProps) {
   const canAccess = (tabKey: AdminTab) => {
@@ -160,6 +164,45 @@ export default function Sidebar({
               >
                 <Camera className="w-4 h-4 flex-shrink-0 text-purple-400" />
                 {!isCollapsed && <span className="animate-in fade-in duration-300">Quick Shoot Camera</span>}
+              </button>
+            )}
+
+            {canAccess('eliminate-stock') && (
+              <button
+                type="button"
+                onClick={() => { onTabChange('eliminate-stock'); onCloseMobile(); }}
+                className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  activeTab === 'eliminate-stock'
+                    ? 'bg-[#151a26] text-white border border-white/5 shadow-sm'
+                    : 'text-slate-400 hover:bg-white/5 hover:text-white'
+                }`}
+                title="Eliminate Stock (Scan & Approval)"
+              >
+                <span className="flex items-center gap-3.5 min-w-0">
+                  <PackageX className="w-4 h-4 flex-shrink-0 text-rose-400" />
+                  {!isCollapsed && <span className="animate-in fade-in duration-300 truncate">Eliminate Stock</span>}
+                </span>
+                {!isCollapsed && pendingEliminationCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black flex-shrink-0">
+                    {pendingEliminationCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {canAccess('stock-count') && (
+              <button
+                type="button"
+                onClick={() => { onTabChange('stock-count'); onCloseMobile(); }}
+                className={`w-full flex items-center gap-3.5 px-4 py-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  activeTab === 'stock-count'
+                    ? 'bg-[#151a26] text-white border border-white/5 shadow-sm'
+                    : 'text-slate-400 hover:bg-white/5 hover:text-white'
+                }`}
+                title="Stock Count (Busy Excel Sync)"
+              >
+                <ClipboardCheck className="w-4 h-4 flex-shrink-0 text-emerald-400" />
+                {!isCollapsed && <span className="animate-in fade-in duration-300">Stock Count</span>}
               </button>
             )}
 

@@ -25,6 +25,7 @@ interface ImageCropModalProps {
   source: Blob | string | null;
   productCode?: string;
   defaultWatermarkEnabled?: boolean;
+  defaultAutoEnhance?: boolean;
   onClose: () => void;
   onApply: (croppedBlob: Blob, previewUrl: string) => void;
 }
@@ -48,6 +49,7 @@ function ImageCropContent({
   source,
   productCode,
   defaultWatermarkEnabled = false,
+  defaultAutoEnhance = true,
   onClose,
   onApply,
 }: Omit<ImageCropModalProps, 'isOpen' | 'source'> & { source: Blob | string }) {
@@ -65,10 +67,10 @@ function ImageCropContent({
     height: 0.92,
   });
 
-  // Enhance & Watermark controls
-  const [brightness, setBrightness] = useState(1.0);
-  const [contrast, setContrast] = useState(1.0);
-  const [autoEnhanced, setAutoEnhanced] = useState(false);
+  // Enhance & Watermark controls (Auto-Enhance ON by default unless already applied at capture)
+  const [brightness, setBrightness] = useState(defaultAutoEnhance ? 1.12 : 1.0);
+  const [contrast, setContrast] = useState(defaultAutoEnhance ? 1.08 : 1.0);
+  const [autoEnhanced, setAutoEnhanced] = useState(defaultAutoEnhance);
   const [watermarkEnabled, setWatermarkEnabled] = useState(defaultWatermarkEnabled);
   const [watermarkText, setWatermarkText] = useState(
     productCode?.trim() ? `Balaji Textiles • ${productCode.trim()}` : 'Balaji Textiles'

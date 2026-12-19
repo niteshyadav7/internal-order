@@ -23,6 +23,10 @@ interface CameraBarcodeScannerModalProps {
   isOpen: boolean;
   onClose: () => void;
   onDetected: (code: string) => void;
+  /** When true, keeps the camera open for rapid multi-barcode scanning (used by Stock Count). */
+  continuous?: boolean;
+  /** Optional status banner text shown inside continuous scanner (e.g. last scanned item name). */
+  continuousStatus?: string | null;
 }
 
 interface NativeBarcodeDetector {
@@ -48,26 +52,40 @@ export default function CameraBarcodeScannerModal({
   isOpen,
   onClose,
   onDetected,
+  continuous = false,
+  continuousStatus = null,
 }: CameraBarcodeScannerModalProps) {
   if (!isOpen) return null;
 
   return (
-    <CameraBarcodeScannerContent onClose={onClose} onDetected={onDetected} />
+    <CameraBarcodeScannerContent
+      onClose={onClose}
+      onDetected={onDetected}
+      continuous={continuous}
+      continuousStatus={continuousStatus}
+    />
   );
 }
 
 function CameraBarcodeScannerContent({
   onClose,
   onDetected,
+  continuous,
+  continuousStatus,
 }: {
   onClose: () => void;
   onDetected: (code: string) => void;
+  continuous: boolean;
+  continuousStatus: string | null;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const zxingControlsRef = useRef<{ stop: () => void } | null>(null);
   const timerRef = useRef<number | null>(null);
   const detectedOnceRef = useRef(false);
+  const lastScanRef = useRef<{ code: string; at: number } | null>(null);
+  const [scanCount, setScanCount] = useState(0);
+  const [lastScannedCode, setLastScannedCode] = useState<string | null>(null);
 
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [starting, setStarting] = useState(true);
@@ -112,7 +130,31 @@ function CameraBarcodeScannerContent({
   const handleSuccess = useCallback(
     (rawValue: string) => {
       const cleaned = normalizeBarcode(rawValue);
-      if (!cleaned || detectedOnceRef.current) return;
+      if (!cleaned) return;
+
+      if (continuous) {
+        const now = Date.now();
+        const prev = lastScanRef.current;
+        if (prev) {
+          const sameCode = prev.code.toLowerCase() === cleaned.toLowerCase();
+          const cooldownMs = sameCode ? 1300 : 550;
+          if (now - prev.at < cooldownMs) return;
+        }
+        lastScanRef.current = { code: cleaned, at: now };
+        setScanCount((n) => n + 1);
+        setLastScannedCode(cleaned);
+        if (typeof navigator !== 'undefined' && navigator.vibrate) {
+          try {
+            navigator.vibrate(40);
+          } catch {
+            // ignore
+          }
+        }
+        onDetected(cleaned);
+        return;
+      }
+
+      if (detectedOnceRef.current) return;
       detectedOnceRef.current = true;
       if (typeof navigator !== 'undefined' && navigator.vibrate) {
         try {
@@ -125,7 +167,7 @@ function CameraBarcodeScannerContent({
       onDetected(cleaned);
       onClose();
     },
-    [onDetected, onClose, stopCamera]
+    [continuous, onDetected, onClose, stopCamera]
   );
 
   // Close on Escape
@@ -507,6 +549,14 @@ function CameraBarcodeScannerContent({
               })}
             </div>
           )}
+          {/* Continuous Mode Live Scan Toast */}
+          {continuous && (lastScannedCode || continuousStatus) && (
+            <div className="absolute top-3 left-3 right-3 z-20 pointer-events-none flex justify-center">
+              <div className="px-3.5 py-2 rounded-2xl bg-emerald-600/95 text-white text-xs font-black shadow-xl border border-emerald-300/40 max-w-full truncate">
+                {continuousStatus || `Scanned: ${lastScannedCode} (Total: ${scanCount})`}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer Controls */}
@@ -554,9 +604,13 @@ function CameraBarcodeScannerContent({
               stopCamera();
               onClose();
             }}
-            className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-black transition-all active:scale-95 cursor-pointer"
+            className={`px-5 py-2.5 rounded-xl text-xs font-black transition-all active:scale-95 cursor-pointer ${
+              continuous
+                ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-lg shadow-emerald-500/25'
+                : 'bg-white/10 hover:bg-white/20 text-white'
+            }`}
           >
-            Cancel
+            {continuous ? `Done (${scanCount})` : 'Cancel'}
           </button>
         </div>
       </div>

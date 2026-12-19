@@ -95,6 +95,8 @@ import ProductApprovalModal from '../components/organisms/ProductApprovalModal';
 import ProductBarcodesTab from '../components/organisms/ProductBarcodesTab';
 import QuickCaptureModal from '../components/organisms/QuickCaptureModal';
 import ImageCropModal from '../components/organisms/ImageCropModal';
+import EliminateStockTab from '../components/organisms/EliminateStockTab';
+import StockCountTab from '../components/organisms/StockCountTab';
 import BarcodeMasterImportModal from '../components/organisms/BarcodeMasterImportModal';
 
 // Atoms for Form Components
@@ -117,23 +119,25 @@ export default function AdminDashboard() {
     return () => unsubscribeRoles();
   }, []);
 
+  const [pendingEliminationCount, setPendingEliminationCount] = useState(0);
+
   // Compute allowed tabs for current logged in user based on their role profile
   const currentUserAllowedTabs = useMemo<AdminTabKey[]>(() => {
     const roleId = userProfile?.role || 'admin';
     if (roleId === 'admin') {
-      return ['users', 'staff', 'orders', 'products', 'quick-shoot', 'barcode-master', 'barcodes', 'fields', 'notifications', 'logs', 'roles'];
+      return ['users', 'staff', 'orders', 'products', 'quick-shoot', 'eliminate-stock', 'stock-count', 'barcode-master', 'barcodes', 'fields', 'notifications', 'logs', 'roles'];
     }
     const roleObj = rolesList.find(r => r.id === roleId);
     if (roleObj && roleObj.allowedTabs && roleObj.allowedTabs.length > 0) {
       return roleObj.allowedTabs;
     }
     if (roleId === 'sub-admin') {
-      return ['users', 'orders', 'products', 'quick-shoot', 'barcode-master', 'barcodes', 'notifications'];
+      return ['users', 'orders', 'products', 'quick-shoot', 'eliminate-stock', 'stock-count', 'barcode-master', 'barcodes', 'notifications'];
     }
     if (roleId === 'salesman') {
-      return ['orders', 'products', 'quick-shoot', 'barcodes'];
+      return ['orders', 'products', 'quick-shoot', 'eliminate-stock', 'stock-count', 'barcodes'];
     }
-    return ['users', 'staff', 'orders', 'products', 'quick-shoot', 'barcode-master', 'barcodes', 'fields', 'notifications', 'logs', 'roles'];
+    return ['users', 'staff', 'orders', 'products', 'quick-shoot', 'eliminate-stock', 'stock-count', 'barcode-master', 'barcodes', 'fields', 'notifications', 'logs', 'roles'];
   }, [userProfile?.role, rolesList]);
 
   // Tab protection: if user is on a tab they are not allowed to access, redirect to first allowed tab
@@ -151,6 +155,8 @@ export default function AdminDashboard() {
       orders: 'Admin - Order Requests',
       products: 'Admin - Manage Catalog',
       'quick-shoot': 'Admin - Quick Shoot Camera',
+      'eliminate-stock': 'Admin - Eliminate Stock',
+      'stock-count': 'Admin - Stock Count (Busy Sync)',
       'barcode-master': 'Admin - Busy Barcode Master',
       barcodes: 'Admin - Product Barcodes',
       logs: 'Admin - Activity Logs',
@@ -632,11 +638,33 @@ export default function AdminDashboard() {
     if (isAdmin && isFirebaseLoaded) {
       fetchFields(); // Load fields to resolve custom field IDs to labels
       fetchSettings(); // Load global settings
-      if (activeTab === 'products' || activeTab === 'barcodes' || activeTab === 'quick-shoot') {
+      if (activeTab === 'products' || activeTab === 'barcodes' || activeTab === 'quick-shoot' || activeTab === 'eliminate-stock' || activeTab === 'stock-count') {
         fetchProducts();
       } else if (activeTab === 'fields') {
         fetchFields();
       }
+      // Lightweight count-only check for pending Eliminate Stock approvals badge
+      (async () => {
+        try {
+          const headers: Record<string, string> = {};
+          if (auth?.currentUser) {
+            const token = await auth.currentUser.getIdToken().catch(() => null);
+            if (token) headers.Authorization = `Bearer ${token}`;
+          }
+          const res = await fetch('/api/db/stock-eliminations?countOnly=true', {
+            credentials: 'same-origin',
+            headers,
+          });
+          if (res.ok) {
+            const json = await res.json().catch(() => ({}));
+            if (typeof json.pendingCount === 'number') {
+              setPendingEliminationCount(json.pendingCount);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      })();
     }
   }, [isAdmin, isFirebaseLoaded, activeTab]);
 
@@ -2620,6 +2648,7 @@ export default function AdminDashboard() {
         onCloseMobile={() => setIsMobileOpen(false)}
         onLogout={handleLogout}
         unreadCount={unreadCount}
+        pendingEliminationCount={pendingEliminationCount}
         allowedTabs={currentUserAllowedTabs}
       />
 
@@ -3646,6 +3675,46 @@ export default function AdminDashboard() {
                     Review Pending Approvals →
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Tab: Eliminate Stock (Local-First Scan + Admin Approval) */}
+            {activeTab === 'eliminate-stock' && (
+              <div className="space-y-6 animate-in fade-in duration-300">
+                <EliminateStockTab
+                  products={productsList}
+                  performer={{
+                    uid: getPerformerDetails().performerUid,
+                    name: getPerformerDetails().performerName,
+                    email: getPerformerDetails().performerEmail,
+                    role: getPerformerDetails().performerRole,
+                  }}
+                  isSuperAdmin={!userProfile?.role || userProfile?.role === 'admin'}
+                  onProductsUpdated={() => dispatch(fetchProductsThunk())}
+                  onPendingCountChange={setPendingEliminationCount}
+                  onToast={(message, type = 'success') =>
+                    setAdminToast({ message, type: type === 'info' ? 'success' : type })
+                  }
+                />
+              </div>
+            )}
+
+            {/* Tab: Stock Count (Local-First Fast Physical Count + Busy Export) */}
+            {activeTab === 'stock-count' && (
+              <div className="space-y-6 animate-in fade-in duration-300">
+                <StockCountTab
+                  products={productsList}
+                  performer={{
+                    uid: getPerformerDetails().performerUid,
+                    name: getPerformerDetails().performerName,
+                    email: getPerformerDetails().performerEmail,
+                    role: getPerformerDetails().performerRole,
+                  }}
+                  isSuperAdmin={!userProfile?.role || userProfile?.role === 'admin'}
+                  onToast={(message, type = 'success') =>
+                    setAdminToast({ message, type: type === 'info' ? 'success' : type })
+                  }
+                />
               </div>
             )}
 
